@@ -1,73 +1,110 @@
 export const OWNER_PLANS = {
-    NONE: "None",
-    BASIC: "Basic",
-    PREMIUM: "Premium",
-    PRO: "Pro",
-    ELITE: "Elite",
-  };
-  
-  export function getPlanLimits(plan) {
-    switch (plan) {
-      case "Basic":
-        return {
-          maxLeagues: 5,
-          maxMembers: 20,
-        };
-  
-      case "Premium":
-        return {
-          maxLeagues: 10,
-          maxMembers: 50,
-        };
-  
-      case "Pro":
-        return {
-          maxLeagues: 15,
-          maxMembers: 100,
-        };
-  
-      case "Elite":
-        return {
-          maxLeagues: 25,
-          maxMembers: 999999,
-        };
-  
-      default:
-        return {
-          maxLeagues: 0,
-          maxMembers: 0,
-        };
-    }
+  NONE: "None",
+  BASIC: "Basic",
+  PREMIUM: "Premium",
+  PRO: "Pro",
+  ELITE: "Elite",
+};
+
+const ADMIN_EMAIL = "kingarnett87@gmail.com";
+
+const PLAN_CONFIG = {
+  Basic: {
+    maxLeagues: 1,
+    maxMembers: 10,
+    canSendEmailInvites: false,
+    canSendTextInvites: false,
+    canCreatePublicLeague: false,
+  },
+  Premium: {
+    maxLeagues: 5,
+    maxMembers: 20,
+    canSendEmailInvites: false,
+    canSendTextInvites: false,
+    canCreatePublicLeague: false,
+  },
+  Pro: {
+    maxLeagues: 15,
+    maxMembers: 50,
+    canSendEmailInvites: false,
+    canSendTextInvites: false,
+    canCreatePublicLeague: false,
+  },
+  Elite: {
+    maxLeagues: 999999,
+    maxMembers: 999999,
+    canSendEmailInvites: true,
+    canSendTextInvites: true,
+    canCreatePublicLeague: true,
+  },
+};
+
+const DEFAULT_LIMITS = {
+  maxLeagues: 0,
+  maxMembers: 0,
+  canSendEmailInvites: false,
+  canSendTextInvites: false,
+  canCreatePublicLeague: false,
+};
+
+export function isAdminUser(user) {
+  return user?.email === ADMIN_EMAIL;
+}
+
+export function getPlanLimits(plan) {
+  return PLAN_CONFIG[plan] ?? DEFAULT_LIMITS;
+}
+
+export function getOwnerPlanFromApplication(applicationType) {
+  if (PLAN_CONFIG[applicationType]) {
+    return applicationType;
   }
-  
-  export function canCreateLeague(user) {
-    return (
-      user?.ownerStatus === "Approved" ||
-      user?.email === "kingarnett87@gmail.com"
-    );
+
+  if (applicationType === "Paid") {
+    return OWNER_PLANS.PREMIUM;
   }
-  
-  export function canCreatePublicLeague(user) {
-    return (
-      user?.ownerPlan === "Elite" ||
-      user?.email === "kingarnett87@gmail.com"
-    );
+
+  if (applicationType === "Free") {
+    return OWNER_PLANS.BASIC;
   }
-  
-  export function canSendEmailInvite(user) {
-    return (
-      ["Premium", "Pro", "Elite"].includes(
-        user?.ownerPlan
-      ) ||
-      user?.email === "kingarnett87@gmail.com"
-    );
+
+  return OWNER_PLANS.NONE;
+}
+
+export function canCreateLeague(user) {
+  if (isAdminUser(user)) {
+    return true;
   }
-  
-  export function canSendTextInvite(user) {
-    return (
-      ["Pro", "Elite"].includes(
-        user?.ownerPlan
-      ) ||
-      user?.email === "kingarnett87@gmail.com"
-    );
+
+  const limits = getPlanLimits(user?.ownerPlan);
+
+  return (
+    user?.ownerStatus === "Approved" &&
+    user?.isLeagueOwner === true &&
+    limits.maxLeagues > 0
+  );
+}
+
+export function canCreatePublicLeague(user) {
+  if (isAdminUser(user)) {
+    return true;
   }
+
+  return getPlanLimits(user?.ownerPlan).canCreatePublicLeague;
+}
+
+export function canSendEmailInvite(user) {
+  if (isAdminUser(user)) {
+    return true;
+  }
+
+  return getPlanLimits(user?.ownerPlan).canSendEmailInvites;
+}
+
+export function canSendTextInvite(user) {
+  if (isAdminUser(user)) {
+    return true;
+  }
+
+  return getPlanLimits(user?.ownerPlan).canSendTextInvites;
+}

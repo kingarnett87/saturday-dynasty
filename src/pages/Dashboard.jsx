@@ -12,6 +12,10 @@ import { useNavigate } from "react-router-dom";
 
 import SeasonCountdown from "../components/SeasonCountdown";
 
+import {
+  canCreateLeague
+} from "../utils/planPermissions";
+
 export default function Dashboard() {
   const navigate = useNavigate();
 
@@ -82,8 +86,7 @@ export default function Dashboard() {
     try {
       await signOut(auth);
 
-      window.location.href =
-        "http://localhost:5173/";
+      navigate("/", { replace: true });
     } catch (error) {
       console.error(error);
     }
@@ -93,8 +96,19 @@ export default function Dashboard() {
     auth.currentUser?.email ===
     "kingarnett87@gmail.com";
 
+  const user = {
+    ...userData,
+    email:
+      auth.currentUser?.email,
+  };
+
+  const canCreate =
+    canCreateLeague(user);
+
   const isLeagueOwner =
     userData?.isLeagueOwner ||
+    userData?.ownerStatus ===
+      "Approved" ||
     false;
 
   return (
@@ -212,7 +226,7 @@ export default function Dashboard() {
             </button>
           )}
 
-        {(isLeagueOwner ||
+        {(canCreate ||
           isAdmin) && (
           <button
             onClick={() =>

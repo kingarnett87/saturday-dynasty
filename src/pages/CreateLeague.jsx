@@ -17,7 +17,8 @@ import PageNav from "../components/PageNav";
 import {
   getPlanLimits,
   canCreateLeague,
-  canCreatePublicLeague
+  canCreatePublicLeague,
+  isAdminUser
 } from "../utils/planPermissions";
 
 export default function CreateLeague() {
@@ -90,16 +91,18 @@ export default function CreateLeague() {
       e.preventDefault();
 
       try {
+        const user = {
+          ...userData,
+          email:
+            auth.currentUser
+              ?.email,
+        };
+
         const isAdmin =
-          auth.currentUser
-            ?.email ===
-          "kingarnett87@gmail.com";
+          isAdminUser(user);
 
         if (
-          !isAdmin &&
-          !canCreateLeague(
-            userData
-          )
+          !canCreateLeague(user)
         ) {
           setMessage(
             "You must be an approved League Owner."
@@ -117,8 +120,14 @@ export default function CreateLeague() {
           leagueCount >=
             limits.maxLeagues
         ) {
+          const maxLeaguesDisplay =
+            limits.maxLeagues ===
+            999999
+              ? "Unlimited"
+              : limits.maxLeagues;
+
           setMessage(
-            `You have reached your ${userData.ownerPlan} plan limit of ${limits.maxLeagues} leagues.`
+            `You have reached your ${userData.ownerPlan} plan limit of ${maxLeaguesDisplay} leagues.`
           );
           return;
         }
@@ -206,14 +215,16 @@ export default function CreateLeague() {
     );
   }
 
-  const isAdmin =
-    auth.currentUser?.email ===
-    "kingarnett87@gmail.com";
+  const user = {
+    ...userData,
+    email:
+      auth.currentUser?.email,
+  };
 
-  if (
-    !isAdmin &&
-    !userData?.isLeagueOwner
-  ) {
+  const isAdmin =
+    isAdminUser(user);
+
+  if (!canCreateLeague(user)) {
     return (
       <div
         style={{
@@ -247,6 +258,16 @@ export default function CreateLeague() {
       userData?.ownerPlan
     );
 
+  const maxLeaguesDisplay =
+    limits.maxLeagues === 999999
+      ? "Unlimited"
+      : limits.maxLeagues;
+
+  const maxMembersDisplay =
+    limits.maxMembers === 999999
+      ? "Unlimited"
+      : limits.maxMembers;
+
   return (
     <div
       style={{
@@ -269,11 +290,18 @@ export default function CreateLeague() {
       </h3>
 
       {!isAdmin && (
-        <p>
-          Leagues Used:{" "}
-          {leagueCount} /{" "}
-          {limits.maxLeagues}
-        </p>
+        <>
+          <p>
+            Leagues Used:{" "}
+            {leagueCount} /{" "}
+            {maxLeaguesDisplay}
+          </p>
+
+          <p>
+            Member Limit Per League:{" "}
+            {maxMembersDisplay}
+          </p>
+        </>
       )}
 
       <form
@@ -301,7 +329,7 @@ export default function CreateLeague() {
         <br />
 
         {canCreatePublicLeague(
-          userData
+          user
         ) && (
           <>
             <label>
@@ -347,9 +375,11 @@ export default function CreateLeague() {
           Basic
         </strong>
         <br />
-        5 Leagues
+        Free
         <br />
-        20 Members
+        1 League
+        <br />
+        10 Members
         <br />
         Private Only
       </p>
@@ -359,9 +389,11 @@ export default function CreateLeague() {
           Premium
         </strong>
         <br />
-        10 Leagues
+        $5 Per Year
         <br />
-        50 Members
+        5 Leagues
+        <br />
+        20 Members
         <br />
         Private Only
       </p>
@@ -371,11 +403,13 @@ export default function CreateLeague() {
           Pro
         </strong>
         <br />
+        $25 Per Year
+        <br />
         15 Leagues
         <br />
-        100 Members
+        50 Members
         <br />
-        Public & Private
+        Private Only
       </p>
 
       <p>
@@ -383,11 +417,15 @@ export default function CreateLeague() {
           Elite
         </strong>
         <br />
-        25 Leagues
+        $50 Per Year
+        <br />
+        Unlimited Leagues
         <br />
         Unlimited Members
         <br />
-        Public & Private
+        Public Leagues
+        <br />
+        Email & Text Invites
       </p>
 
       <hr />

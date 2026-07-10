@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+
 import {
   useParams,
   useNavigate
@@ -14,7 +15,12 @@ import { auth, db } from "../firebase";
 import PageNav from "../components/PageNav";
 import SeasonCountdown from "../components/SeasonCountdown";
 
+import PostAnnouncement from "../components/PostAnnouncement";
+import LeagueAnnouncements from "../components/LeagueAnnouncements";
+
 export default function LeagueDetails() {
+
+
   const { leagueId } = useParams();
 
   const navigate = useNavigate();
@@ -329,7 +335,14 @@ export default function LeagueDetails() {
       </div>
 
       <br />
+      <PostAnnouncement
+  leagueId={leagueId}
+  ownerEmail={league.owner}
+/>
 
+<LeagueAnnouncements
+  leagueId={leagueId}
+/>
       <div
         style={{
           border:

@@ -49,19 +49,19 @@ export default function RefundPolicy() {
 
       <ul>
         <li>
-          Basic Plan - $10/year
+          Basic Plan - Free
         </li>
 
         <li>
-          Premium Plan - $25/year
+          Premium Plan - $5/year
         </li>
 
         <li>
-          Pro Plan - $50/year
+          Pro Plan - $25/year
         </li>
 
         <li>
-          Elite Plan - $100/year
+          Elite Plan - $50/year
         </li>
       </ul>
 

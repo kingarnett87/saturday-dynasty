@@ -18,6 +18,10 @@ import { auth, db } from "../firebase";
 
 import PageNav from "../components/PageNav";
 
+import {
+  getPlanLimits
+} from "../utils/planPermissions";
+
 export default function Profile() {
   const [userData, setUserData] =
     useState(null);
@@ -157,6 +161,21 @@ export default function Profile() {
       </div>
     );
   }
+
+  const planLimits =
+    getPlanLimits(
+      userData.ownerPlan
+    );
+
+  const maxLeaguesDisplay =
+    planLimits.maxLeagues === 999999
+      ? "Unlimited"
+      : planLimits.maxLeagues;
+
+  const maxMembersDisplay =
+    planLimits.maxMembers === 999999
+      ? "Unlimited"
+      : planLimits.maxMembers;
 
   return (
     <div
@@ -362,8 +381,14 @@ export default function Profile() {
           <strong>
             Max Leagues:
           </strong>{" "}
-          {userData.maxLeagues ||
-            0}
+          {maxLeaguesDisplay}
+        </p>
+
+        <p>
+          <strong>
+            Max Members Per League:
+          </strong>{" "}
+          {maxMembersDisplay}
         </p>
 
         <p>

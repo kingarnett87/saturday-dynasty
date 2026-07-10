@@ -74,19 +74,19 @@ export default function TermsOfService() {
 
       <ul>
         <li>
-          Basic – $10/year
+          Basic – Free
         </li>
 
         <li>
-          Premium – $25/year
+          Premium – $5/year
         </li>
 
         <li>
-          Pro – $50/year
+          Pro – $25/year
         </li>
 
         <li>
-          Elite – $100/year
+          Elite – $50/year
         </li>
       </ul>
 

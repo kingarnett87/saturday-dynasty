@@ -14,7 +14,7 @@ import PageNav from "../components/PageNav";
 
 export default function OwnerApplication() {
   const [applicationType, setApplicationType] =
-    useState("Free");
+    useState("Basic");
 
   const [reason, setReason] =
     useState("");
@@ -157,7 +157,7 @@ export default function OwnerApplication() {
       <hr />
 
       <h2>
-        Select Owner Type
+        Select Owner Plan
       </h2>
 
       <select
@@ -171,12 +171,20 @@ export default function OwnerApplication() {
           padding: "10px",
         }}
       >
-        <option value="Free">
-          Free League Owner
+        <option value="Basic">
+          Basic - Free
         </option>
 
-        <option value="Paid">
-          Paid League Owner
+        <option value="Premium">
+          Premium - $5/year
+        </option>
+
+        <option value="Pro">
+          Pro - $25/year
+        </option>
+
+        <option value="Elite">
+          Elite - $50/year
         </option>
       </select>
 
@@ -221,48 +229,53 @@ export default function OwnerApplication() {
       <hr />
 
       <h2>
-        League Owner Benefits
+        Owner Plan Details
       </h2>
 
       <p>
-        Approved owners may
-        create up to 12 leagues.
+        <strong>Basic</strong>
+        <br />
+        Free
+        <br />
+        1 League
+        <br />
+        10 Members Per League
       </p>
 
       <p>
-        Free League Capacity:
-        75 Members
-      </p>
-
-      <p>
-        Paid League Capacity:
-        50 Members
-      </p>
-
-      <p>
-        Paid League Minimum:
-        5 Members
-      </p>
-
-      <p>
-        Paid League Entry Fees:
-        $5 - $500
-      </p>
-
-      <hr />
-
-      <h2>
-        Annual Platform Fees
-      </h2>
-
-      <p>
-        Free League Owners:
+        <strong>Premium</strong>
+        <br />
         $5 Per Year
+        <br />
+        5 Leagues
+        <br />
+        20 Members Per League
       </p>
 
       <p>
-        Paid League Owners:
+        <strong>Pro</strong>
+        <br />
         $25 Per Year
+        <br />
+        15 Leagues
+        <br />
+        50 Members Per League
+      </p>
+
+      <p>
+        <strong>Elite</strong>
+        <br />
+        $50 Per Year
+        <br />
+        Unlimited Leagues
+        <br />
+        Unlimited Members
+        <br />
+        Public Leagues
+        <br />
+        Email Invites
+        <br />
+        Text Invites
       </p>
 
       <hr />

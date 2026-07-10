@@ -223,10 +223,6 @@ export default function Register() {
             ownerPlan:
               "None",
 
-            ownerType: null,
-
-            maxLeagues: 0,
-
             leagueCount: 0,
 
             subscriptionStatus:
@@ -246,16 +242,6 @@ export default function Register() {
             top10Finishes: 0,
 
             badges: [],
-
-            // Future Features
-            canCreatePublicLeague:
-              false,
-
-            canSendEmailInvites:
-              false,
-
-            canSendTextInvites:
-              false,
 
             createdAt:
               serverTimestamp()

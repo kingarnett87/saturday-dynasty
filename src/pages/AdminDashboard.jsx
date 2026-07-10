@@ -14,6 +14,10 @@ import {
 
 import PageNav from "../components/PageNav";
 
+import {
+  getOwnerPlanFromApplication
+} from "../utils/planPermissions";
+
 export default function AdminDashboard() {
   const [applications, setApplications] =
     useState([]);
@@ -132,10 +136,13 @@ export default function AdminDashboard() {
           {
             isLeagueOwner: true,
 
-            ownerType:
-              application.applicationType,
+            ownerStatus:
+              "Approved",
 
-            maxLeagues: 12,
+            ownerPlan:
+              getOwnerPlanFromApplication(
+                application.applicationType
+              ),
           }
         );
 
@@ -329,7 +336,7 @@ export default function AdminDashboard() {
 
             <p>
               <strong>
-                Type:
+                Plan:
               </strong>{" "}
               {
                 app.applicationType
