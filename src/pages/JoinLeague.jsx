@@ -8,6 +8,7 @@ import {
   getDocs,
   updateDoc,
   doc,
+  setDoc,
   arrayUnion
 } from "firebase/firestore";
 
@@ -104,6 +105,22 @@ export default function JoinLeague() {
             auth.currentUser.email
           ),
         }
+      );
+
+      await setDoc(
+        doc(
+          db,
+          "leagues",
+          league.id,
+          "members",
+          auth.currentUser.uid
+        ),
+        {
+          email:
+            auth.currentUser.email,
+          totalPoints: 0,
+        },
+        { merge: true }
       );
 
       setMessage(

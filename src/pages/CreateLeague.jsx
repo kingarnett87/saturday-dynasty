@@ -8,6 +8,7 @@ import {
   where,
   doc,
   getDoc,
+  setDoc,
   serverTimestamp
 } from "firebase/firestore";
 
@@ -138,52 +139,69 @@ export default function CreateLeague() {
             .substring(2, 8)
             .toUpperCase();
 
-        await addDoc(
-          collection(
+        const leagueRef =
+          await addDoc(
+            collection(
+              db,
+              "leagues"
+            ),
+            {
+              leagueName,
+
+              leagueCode,
+
+              owner:
+                auth.currentUser
+                  .email,
+
+              ownerPlan:
+                isAdmin
+                  ? "Admin"
+                  : userData.ownerPlan,
+
+              members: [
+                auth.currentUser
+                  .email,
+              ],
+
+              memberLimit:
+                isAdmin
+                  ? 999999
+                  : limits.maxMembers,
+
+              isPublic:
+                isAdmin
+                  ? true
+                  : isPublic,
+
+              requiresApproval:
+                isPublic,
+
+              isAdminLeague:
+                isAdmin,
+
+              leagueType:
+                "Free",
+
+              createdAt:
+                serverTimestamp(),
+            }
+          );
+
+        await setDoc(
+          doc(
             db,
-            "leagues"
+            "leagues",
+            leagueRef.id,
+            "members",
+            auth.currentUser.uid
           ),
           {
-            leagueName,
-
-            leagueCode,
-
-            owner:
-              auth.currentUser
-                .email,
-
-            ownerPlan:
-              isAdmin
-                ? "Admin"
-                : userData.ownerPlan,
-
-            members: [
-              auth.currentUser
-                .email,
-            ],
-
-            memberLimit:
-              isAdmin
-                ? 999999
-                : limits.maxMembers,
-
-            isPublic:
-              isAdmin
-                ? true
-                : isPublic,
-
-            requiresApproval:
-              isPublic,
-
-            isAdminLeague:
-              isAdmin,
-
-            leagueType:
-              "Free",
-
-            createdAt:
-              serverTimestamp(),
-          }
+            email:
+              auth.currentUser.email,
+            totalPoints: 0,
+          },
+          { merge: true }
         );
 
         setMessage(

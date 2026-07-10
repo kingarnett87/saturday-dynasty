@@ -105,10 +105,9 @@ export default function TeamSelection() {
           predictionTimestamp:
             serverTimestamp(),
 
-          totalPoints: 0,
-
           teamsLocked: false
-        }
+        },
+        { merge: true }
       );
 
       setMessage(

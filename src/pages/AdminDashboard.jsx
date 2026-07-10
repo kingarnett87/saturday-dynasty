@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 
 import {
   collection,
@@ -24,6 +25,8 @@ import {
 } from "../utils/planPermissions";
 
 export default function AdminDashboard() {
+  const navigate = useNavigate();
+
   const [applications, setApplications] =
     useState([]);
 
@@ -404,6 +407,21 @@ export default function AdminDashboard() {
         {" "}
         {pendingApplications}
       </p>
+
+      <button
+        onClick={() =>
+          navigate(
+            "/admin-member-sync"
+          )
+        }
+        style={{
+          marginTop: "10px",
+          padding: "10px 20px",
+          cursor: "pointer",
+        }}
+      >
+        🔧 Member Sync Repair
+      </button>
 
       <hr />
 

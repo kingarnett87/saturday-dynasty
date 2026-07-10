@@ -191,9 +191,7 @@ export default function Login() {
 
       <button
         onClick={() =>
-          alert(
-            "Forgot Password page coming soon."
-          )
+          navigate("/forgot-password")
         }
         style={{
           border: "none",

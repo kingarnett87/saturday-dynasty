@@ -25,6 +25,7 @@ import WeeklyResults from "./pages/WeeklyResults";
 
 import AdminScoring from "./pages/AdminScoring";
 import AdminDashboard from "./pages/AdminDashboard";
+import AdminMemberSync from "./pages/AdminMemberSync";
 
 import OwnerApplication from "./pages/OwnerApplication";
 import LeagueSettings from "./pages/LeagueSettings";
@@ -160,6 +161,15 @@ function App() {
           element={
             <ProtectedRoute>
               <AdminScoring />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin-member-sync"
+          element={
+            <ProtectedRoute>
+              <AdminMemberSync />
             </ProtectedRoute>
           }
         />
