@@ -1,0 +1,485 @@
+import { useEffect, useState } from "react";
+
+import {
+  collection,
+  getDocs,
+  updateDoc,
+  doc
+} from "firebase/firestore";
+
+import {
+  auth,
+  db
+} from "../firebase";
+
+import PageNav from "../components/PageNav";
+
+export default function AdminDashboard() {
+  const [applications, setApplications] =
+    useState([]);
+
+  const [deleteRequests, setDeleteRequests] =
+    useState([]);
+
+  const [userCount, setUserCount] =
+    useState(0);
+
+  const [leagueCount, setLeagueCount] =
+    useState(0);
+
+  const [paidLeagueCount, setPaidLeagueCount] =
+    useState(0);
+
+  const [freeLeagueCount, setFreeLeagueCount] =
+    useState(0);
+
+  useEffect(() => {
+    loadDashboard();
+  }, []);
+
+  const loadDashboard = async () => {
+    try {
+      const applicationSnapshot =
+        await getDocs(
+          collection(
+            db,
+            "ownerApplications"
+          )
+        );
+
+      setApplications(
+        applicationSnapshot.docs.map(
+          (doc) => ({
+            id: doc.id,
+            ...doc.data(),
+          })
+        )
+      );
+
+      try {
+        const deleteSnapshot =
+          await getDocs(
+            collection(
+              db,
+              "deleteRequests"
+            )
+          );
+
+        setDeleteRequests(
+          deleteSnapshot.docs.map(
+            (doc) => ({
+              id: doc.id,
+              ...doc.data(),
+            })
+          )
+        );
+      } catch {
+        setDeleteRequests([]);
+      }
+
+      const usersSnapshot =
+        await getDocs(
+          collection(db, "users")
+        );
+
+      setUserCount(
+        usersSnapshot.size
+      );
+
+      const leaguesSnapshot =
+        await getDocs(
+          collection(db, "leagues")
+        );
+
+      const leagues =
+        leaguesSnapshot.docs.map(
+          (doc) => doc.data()
+        );
+
+      setLeagueCount(
+        leagues.length
+      );
+
+      setPaidLeagueCount(
+        leagues.filter(
+          (league) =>
+            league.leagueType ===
+            "Paid"
+        ).length
+      );
+
+      setFreeLeagueCount(
+        leagues.filter(
+          (league) =>
+            league.leagueType !==
+            "Paid"
+        ).length
+      );
+    } catch (error) {
+      console.error(error);
+    }
+  };
+
+  const approveApplication =
+    async (application) => {
+      try {
+        await updateDoc(
+          doc(
+            db,
+            "users",
+            application.userId
+          ),
+          {
+            isLeagueOwner: true,
+
+            ownerType:
+              application.applicationType,
+
+            maxLeagues: 12,
+          }
+        );
+
+        await updateDoc(
+          doc(
+            db,
+            "ownerApplications",
+            application.id
+          ),
+          {
+            status:
+              "Approved",
+          }
+        );
+
+        loadDashboard();
+      } catch (error) {
+        console.error(error);
+      }
+    };
+
+  const rejectApplication =
+    async (application) => {
+      try {
+        await updateDoc(
+          doc(
+            db,
+            "ownerApplications",
+            application.id
+          ),
+          {
+            status:
+              "Rejected",
+          }
+        );
+
+        loadDashboard();
+      } catch (error) {
+        console.error(error);
+      }
+    };
+
+  const approveDeleteRequest =
+    async (request) => {
+      try {
+        await updateDoc(
+          doc(
+            db,
+            "deleteRequests",
+            request.id
+          ),
+          {
+            status:
+              "Approved",
+          }
+        );
+
+        loadDashboard();
+      } catch (error) {
+        console.error(error);
+      }
+    };
+
+  const rejectDeleteRequest =
+    async (request) => {
+      try {
+        await updateDoc(
+          doc(
+            db,
+            "deleteRequests",
+            request.id
+          ),
+          {
+            status:
+              "Rejected",
+          }
+        );
+
+        loadDashboard();
+      } catch (error) {
+        console.error(error);
+      }
+    };
+
+  if (
+    auth.currentUser?.email !==
+    "kingarnett87@gmail.com"
+  ) {
+    return (
+      <div
+        style={{
+          textAlign: "center",
+          marginTop: "50px",
+        }}
+      >
+        <h1>
+          Access Denied
+        </h1>
+      </div>
+    );
+  }
+
+  const pendingApplications =
+    applications.filter(
+      (app) =>
+        app.status ===
+        "Pending"
+    ).length;
+
+  return (
+    <div
+      style={{
+        maxWidth: "1200px",
+        margin: "40px auto",
+      }}
+    >
+      <PageNav />
+
+      <h1>
+        👑 Saturday Dynasty
+        Admin Dashboard
+      </h1>
+
+      <hr />
+
+      <h2>
+        📊 Platform Statistics
+      </h2>
+
+      <p>
+        Total Users:
+        {" "}
+        {userCount}
+      </p>
+
+      <p>
+        Total Leagues:
+        {" "}
+        {leagueCount}
+      </p>
+
+      <p>
+        Free Leagues:
+        {" "}
+        {freeLeagueCount}
+      </p>
+
+      <p>
+        Paid Leagues:
+        {" "}
+        {paidLeagueCount}
+      </p>
+
+      <p>
+        Pending Applications:
+        {" "}
+        {pendingApplications}
+      </p>
+
+      <hr />
+
+      <h2>
+        👑 Owner Applications
+      </h2>
+
+      {applications.length ===
+        0 && (
+        <p>
+          No Applications Found
+        </p>
+      )}
+
+      {applications.map(
+        (app) => (
+          <div
+            key={app.id}
+            style={{
+              border:
+                "1px solid #ccc",
+              borderRadius:
+                "10px",
+              padding:
+                "20px",
+              marginBottom:
+                "20px",
+            }}
+          >
+            <h3>
+              {app.email}
+            </h3>
+
+            <p>
+              <strong>
+                Type:
+              </strong>{" "}
+              {
+                app.applicationType
+              }
+            </p>
+
+            <p>
+              <strong>
+                Status:
+              </strong>{" "}
+              {app.status}
+            </p>
+
+            <p>
+              <strong>
+                Reason:
+              </strong>
+            </p>
+
+            <p>
+              {app.reason}
+            </p>
+
+            {app.status ===
+              "Pending" && (
+              <>
+                <button
+                  onClick={() =>
+                    approveApplication(
+                      app
+                    )
+                  }
+                >
+                  Approve
+                </button>
+
+                <button
+                  onClick={() =>
+                    rejectApplication(
+                      app
+                    )
+                  }
+                  style={{
+                    marginLeft:
+                      "10px",
+                  }}
+                >
+                  Reject
+                </button>
+              </>
+            )}
+          </div>
+        )
+      )}
+
+      <hr />
+
+      <h2>
+        🗑️ League Delete Requests
+      </h2>
+
+      {deleteRequests.length ===
+        0 && (
+        <p>
+          No Delete Requests
+        </p>
+      )}
+
+      {deleteRequests.map(
+        (request) => (
+          <div
+            key={request.id}
+            style={{
+              border:
+                "1px solid #ccc",
+              borderRadius:
+                "10px",
+              padding:
+                "20px",
+              marginBottom:
+                "20px",
+            }}
+          >
+            <h3>
+              {
+                request.leagueName
+              }
+            </h3>
+
+            <p>
+              <strong>
+                Owner:
+              </strong>{" "}
+              {
+                request.ownerEmail
+              }
+            </p>
+
+            <p>
+              <strong>
+                Status:
+              </strong>{" "}
+              {
+                request.status
+              }
+            </p>
+
+            <p>
+              <strong>
+                Reason:
+              </strong>
+            </p>
+
+            <p>
+              {
+                request.reason
+              }
+            </p>
+
+            {request.status ===
+              "Pending" && (
+              <>
+                <button
+                  onClick={() =>
+                    approveDeleteRequest(
+                      request
+                    )
+                  }
+                >
+                  Approve
+                </button>
+
+                <button
+                  onClick={() =>
+                    rejectDeleteRequest(
+                      request
+                    )
+                  }
+                  style={{
+                    marginLeft:
+                      "10px",
+                  }}
+                >
+                  Reject
+                </button>
+              </>
+            )}
+          </div>
+        )
+      )}
+    </div>
+  );
+}

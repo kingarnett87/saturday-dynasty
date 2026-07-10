@@ -1,0 +1,401 @@
+import { useState, useEffect } from "react";
+
+import {
+  collection,
+  addDoc,
+  getDocs,
+  query,
+  where,
+  doc,
+  getDoc,
+  serverTimestamp
+} from "firebase/firestore";
+
+import { auth, db } from "../firebase";
+import PageNav from "../components/PageNav";
+
+import {
+  getPlanLimits,
+  canCreateLeague,
+  canCreatePublicLeague
+} from "../utils/planPermissions";
+
+export default function CreateLeague() {
+  const [leagueName, setLeagueName] =
+    useState("");
+
+  const [isPublic, setIsPublic] =
+    useState(false);
+
+  const [message, setMessage] =
+    useState("");
+
+  const [userData, setUserData] =
+    useState(null);
+
+  const [loading, setLoading] =
+    useState(true);
+
+  const [leagueCount, setLeagueCount] =
+    useState(0);
+
+  useEffect(() => {
+    loadUser();
+  }, []);
+
+  const loadUser = async () => {
+    try {
+      const userDoc = await getDoc(
+        doc(
+          db,
+          "users",
+          auth.currentUser.uid
+        )
+      );
+
+      if (userDoc.exists()) {
+        const user =
+          userDoc.data();
+
+        setUserData(user);
+
+        const ownerQuery =
+          query(
+            collection(db, "leagues"),
+            where(
+              "owner",
+              "==",
+              auth.currentUser.email
+            )
+          );
+
+        const ownerSnapshot =
+          await getDocs(
+            ownerQuery
+          );
+
+        setLeagueCount(
+          ownerSnapshot.size
+        );
+      }
+    } catch (error) {
+      console.error(error);
+    }
+
+    setLoading(false);
+  };
+
+  const createLeague =
+    async (e) => {
+      e.preventDefault();
+
+      try {
+        const isAdmin =
+          auth.currentUser
+            ?.email ===
+          "kingarnett87@gmail.com";
+
+        if (
+          !isAdmin &&
+          !canCreateLeague(
+            userData
+          )
+        ) {
+          setMessage(
+            "You must be an approved League Owner."
+          );
+          return;
+        }
+
+        const limits =
+          getPlanLimits(
+            userData?.ownerPlan
+          );
+
+        if (
+          !isAdmin &&
+          leagueCount >=
+            limits.maxLeagues
+        ) {
+          setMessage(
+            `You have reached your ${userData.ownerPlan} plan limit of ${limits.maxLeagues} leagues.`
+          );
+          return;
+        }
+
+        const leagueCode =
+          Math.random()
+            .toString(36)
+            .substring(2, 8)
+            .toUpperCase();
+
+        await addDoc(
+          collection(
+            db,
+            "leagues"
+          ),
+          {
+            leagueName,
+
+            leagueCode,
+
+            owner:
+              auth.currentUser
+                .email,
+
+            ownerPlan:
+              isAdmin
+                ? "Admin"
+                : userData.ownerPlan,
+
+            members: [
+              auth.currentUser
+                .email,
+            ],
+
+            memberLimit:
+              isAdmin
+                ? 999999
+                : limits.maxMembers,
+
+            isPublic:
+              isAdmin
+                ? true
+                : isPublic,
+
+            requiresApproval:
+              isPublic,
+
+            isAdminLeague:
+              isAdmin,
+
+            leagueType:
+              "Free",
+
+            createdAt:
+              serverTimestamp(),
+          }
+        );
+
+        setMessage(
+          `League Created Successfully! Code: ${leagueCode}`
+        );
+
+        setLeagueName("");
+
+        loadUser();
+      } catch (error) {
+        console.error(error);
+
+        setMessage(
+          error.message
+        );
+      }
+    };
+
+  if (loading) {
+    return (
+      <div
+        style={{
+          textAlign: "center",
+          marginTop: "50px",
+        }}
+      >
+        Loading...
+      </div>
+    );
+  }
+
+  const isAdmin =
+    auth.currentUser?.email ===
+    "kingarnett87@gmail.com";
+
+  if (
+    !isAdmin &&
+    !userData?.isLeagueOwner
+  ) {
+    return (
+      <div
+        style={{
+          maxWidth: "700px",
+          margin: "50px auto",
+          textAlign: "center",
+        }}
+      >
+        <PageNav />
+
+        <h1>
+          League Owner Approval Required
+        </h1>
+
+        <p>
+          You must be an approved
+          League Owner before
+          creating leagues.
+        </p>
+
+        <p>
+          Applications are reviewed
+          within 24 hours.
+        </p>
+      </div>
+    );
+  }
+
+  const limits =
+    getPlanLimits(
+      userData?.ownerPlan
+    );
+
+  return (
+    <div
+      style={{
+        maxWidth: "700px",
+        margin: "50px auto",
+        textAlign: "center",
+      }}
+    >
+      <PageNav />
+
+      <h1>
+        🏈 Create League
+      </h1>
+
+      <h3>
+        Current Plan:{" "}
+        {isAdmin
+          ? "Admin"
+          : userData?.ownerPlan}
+      </h3>
+
+      {!isAdmin && (
+        <p>
+          Leagues Used:{" "}
+          {leagueCount} /{" "}
+          {limits.maxLeagues}
+        </p>
+      )}
+
+      <form
+        onSubmit={
+          createLeague
+        }
+      >
+        <input
+          type="text"
+          placeholder="League Name"
+          value={leagueName}
+          onChange={(e) =>
+            setLeagueName(
+              e.target.value
+            )
+          }
+          required
+          style={{
+            width: "300px",
+            padding: "10px",
+          }}
+        />
+
+        <br />
+        <br />
+
+        {canCreatePublicLeague(
+          userData
+        ) && (
+          <>
+            <label>
+              <input
+                type="checkbox"
+                checked={
+                  isPublic
+                }
+                onChange={(e) =>
+                  setIsPublic(
+                    e.target
+                      .checked
+                  )
+                }
+              />{" "}
+              Public League
+            </label>
+
+            <br />
+            <br />
+          </>
+        )}
+
+        <button
+          type="submit"
+        >
+          Create League
+        </button>
+      </form>
+
+      <br />
+
+      <h3>{message}</h3>
+
+      <hr />
+
+      <h2>
+        Owner Plans
+      </h2>
+
+      <p>
+        <strong>
+          Basic
+        </strong>
+        <br />
+        5 Leagues
+        <br />
+        20 Members
+        <br />
+        Private Only
+      </p>
+
+      <p>
+        <strong>
+          Premium
+        </strong>
+        <br />
+        10 Leagues
+        <br />
+        50 Members
+        <br />
+        Private Only
+      </p>
+
+      <p>
+        <strong>
+          Pro
+        </strong>
+        <br />
+        15 Leagues
+        <br />
+        100 Members
+        <br />
+        Public & Private
+      </p>
+
+      <p>
+        <strong>
+          Elite
+        </strong>
+        <br />
+        25 Leagues
+        <br />
+        Unlimited Members
+        <br />
+        Public & Private
+      </p>
+
+      <hr />
+
+      <p>
+        🚧 Paid Leagues
+        Coming Soon
+      </p>
+    </div>
+  );
+}
