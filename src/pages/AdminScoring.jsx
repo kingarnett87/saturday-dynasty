@@ -6,6 +6,7 @@ import {
   addDoc,
   getDocs,
   updateDoc,
+  deleteDoc,
   doc
 } from "firebase/firestore";
 
@@ -13,6 +14,10 @@ import { auth, db } from "../firebase";
 import PageNav from "../components/PageNav";
 
 export default function AdminScoring() {
+  const [team, setTeam] = useState("");
+  const [week, setWeek] = useState("");
+  const [points, setPoints] = useState("");
+  const [message, setMessage] = useState("");
 
   if (
     auth.currentUser?.email !==
@@ -20,11 +25,6 @@ export default function AdminScoring() {
   ) {
     return <Navigate to="/dashboard" />;
   }
-
-  const [team, setTeam] = useState("");
-  const [week, setWeek] = useState("");
-  const [points, setPoints] = useState("");
-  const [message, setMessage] = useState("");
 
   const saveScore = async () => {
     if (!team || !week || !points) {
@@ -76,6 +76,20 @@ export default function AdminScoring() {
           (doc) => doc.data()
         );
 
+      const weeklyScoresSnapshot =
+        await getDocs(
+          collection(
+            db,
+            "weeklyScores"
+          )
+        );
+
+      for (const weeklyScoreDoc of weeklyScoresSnapshot.docs) {
+        await deleteDoc(
+          weeklyScoreDoc.ref
+        );
+      }
+
       for (const league of leaguesSnapshot.docs) {
         const leagueId = league.id;
 
@@ -103,7 +117,7 @@ export default function AdminScoring() {
             memberData.g5Team,
           ];
 
-          scores.forEach((score) => {
+          for (const score of scores) {
             if (
               teams.includes(
                 score.team
@@ -113,8 +127,24 @@ export default function AdminScoring() {
                 Number(
                   score.points
                 ) || 0;
+
+              await addDoc(
+                collection(
+                  db,
+                  "weeklyScores"
+                ),
+                {
+                  userId:
+                    member.id,
+                  leagueId,
+                  week: score.week,
+                  team: score.team,
+                  points:
+                    score.points,
+                }
+              );
             }
-          });
+          }
 
           await updateDoc(
             doc(

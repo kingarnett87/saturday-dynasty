@@ -3,8 +3,13 @@ import { useEffect, useState } from "react";
 import {
   collection,
   getDocs,
+  getDoc,
   updateDoc,
-  doc
+  deleteDoc,
+  doc,
+  query,
+  where,
+  serverTimestamp
 } from "firebase/firestore";
 
 import {
@@ -188,6 +193,103 @@ export default function AdminDashboard() {
   const approveDeleteRequest =
     async (request) => {
       try {
+        const leagueRef = doc(
+          db,
+          "leagues",
+          request.leagueId
+        );
+
+        const leagueSnap =
+          await getDoc(leagueRef);
+
+        if (!leagueSnap.exists()) {
+          throw new Error(
+            "League not found"
+          );
+        }
+
+        const league =
+          leagueSnap.data();
+
+        if (
+          league.owner !==
+          request.ownerEmail
+        ) {
+          throw new Error(
+            "Owner mismatch"
+          );
+        }
+
+        if (league.isAdminLeague) {
+          throw new Error(
+            "Cannot delete admin league"
+          );
+        }
+
+        const memberCount =
+          league.members?.length || 0;
+
+        if (memberCount >= 10) {
+          throw new Error(
+            "League has too many members"
+          );
+        }
+
+        const membersSnapshot =
+          await getDocs(
+            collection(
+              db,
+              "leagues",
+              request.leagueId,
+              "members"
+            )
+          );
+
+        for (const memberDoc of membersSnapshot.docs) {
+          await deleteDoc(
+            memberDoc.ref
+          );
+        }
+
+        const announcementsSnapshot =
+          await getDocs(
+            collection(
+              db,
+              "leagues",
+              request.leagueId,
+              "announcements"
+            )
+          );
+
+        for (const announcementDoc of announcementsSnapshot.docs) {
+          await deleteDoc(
+            announcementDoc.ref
+          );
+        }
+
+        const weeklyScoresSnapshot =
+          await getDocs(
+            query(
+              collection(
+                db,
+                "weeklyScores"
+              ),
+              where(
+                "leagueId",
+                "==",
+                request.leagueId
+              )
+            )
+          );
+
+        for (const weeklyScoreDoc of weeklyScoresSnapshot.docs) {
+          await deleteDoc(
+            weeklyScoreDoc.ref
+          );
+        }
+
+        await deleteDoc(leagueRef);
+
         await updateDoc(
           doc(
             db,
@@ -195,8 +297,9 @@ export default function AdminDashboard() {
             request.id
           ),
           {
-            status:
-              "Approved",
+            status: "Completed",
+            deletedAt:
+              serverTimestamp(),
           }
         );
 
