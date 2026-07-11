@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import {
+  useParams,
+  useSearchParams
+} from "react-router-dom";
 import {
   collection,
   getDocs,
@@ -9,9 +12,19 @@ import {
 
 import { db } from "../firebase";
 import PageNav from "../components/PageNav";
+import AdminReadOnlyBanner from "../components/AdminReadOnlyBanner";
+import {
+  formatRankMovement,
+} from "../utils/formatters";
 
 export default function Standings() {
   const { leagueId } = useParams();
+  const [searchParams] =
+    useSearchParams();
+  const isAdminView =
+    searchParams.get(
+      "adminView"
+    ) === "1";
 
   const [standings, setStandings] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -95,11 +108,25 @@ export default function Standings() {
 
           g5Team:
             memberData.g5Team || "",
+
+          currentRank:
+            memberData.currentRank ??
+            null,
+          previousRank:
+            memberData.previousRank ??
+            null,
+          rankMovement:
+            memberData.rankMovement ??
+            0,
         });
       }
 
       standingsData.sort(
         (a, b) =>
+          (a.currentRank ||
+            999) -
+          (b.currentRank ||
+            999) ||
           (b.totalPoints || 0) -
           (a.totalPoints || 0)
       );
@@ -138,6 +165,10 @@ export default function Standings() {
     >
       <PageNav />
 
+      {isAdminView && (
+        <AdminReadOnlyBanner />
+      )}
+
       <h1>🏆 League Standings</h1>
 
       <h3>
@@ -146,7 +177,17 @@ export default function Standings() {
 
       <br />
 
-      {standings.map((player, index) => (
+      {standings.map((player, index) => {
+        const rankLabel =
+          player.currentRank ||
+          index + 1;
+
+        const movementLabel =
+          formatRankMovement(
+            player
+          );
+
+        return (
         <div
           key={player.id}
           style={{
@@ -157,7 +198,31 @@ export default function Standings() {
           }}
         >
           <h2>
-            #{index + 1} {player.username}
+            #{rankLabel}{" "}
+            {player.username}
+            {movementLabel && (
+              <span
+                style={{
+                  marginLeft: "10px",
+                  fontSize: "18px",
+                  color:
+                    movementLabel ===
+                    "NEW"
+                      ? "#1565c0"
+                      : movementLabel.startsWith(
+                          "↑"
+                        )
+                      ? "#2e7d32"
+                      : movementLabel.startsWith(
+                          "↓"
+                        )
+                      ? "#c62828"
+                      : "#666",
+                }}
+              >
+                {movementLabel}
+              </span>
+            )}
 
             {player.isOwner && (
               <span
@@ -209,7 +274,8 @@ export default function Standings() {
             {player.g5Team || "-"}
           </p>
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

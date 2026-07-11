@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 
 import {
   useParams,
-  useNavigate
+  useNavigate,
+  Navigate
 } from "react-router-dom";
 
 import {
@@ -17,6 +18,13 @@ import SeasonCountdown from "../components/SeasonCountdown";
 
 import PostAnnouncement from "../components/PostAnnouncement";
 import LeagueAnnouncements from "../components/LeagueAnnouncements";
+import LeagueActivityFeed from "../components/LeagueActivityFeed";
+import BigChallengeBadge from "../components/BigChallengeBadge";
+import LeagueWeeklyMVP from "../components/LeagueWeeklyMVP";
+import LeagueRecords from "../components/LeagueRecords";
+
+import { isAdminUser } from "../utils/planPermissions";
+import { isSeasonLongLeague } from "../utils/leagueTypes";
 
 export default function LeagueDetails() {
 
@@ -114,13 +122,30 @@ export default function LeagueDetails() {
     );
   }
 
+  const isAdmin = isAdminUser(
+    auth.currentUser
+  );
+
+  const isMember =
+    league.members?.includes(
+      auth.currentUser?.email
+    );
+
+  if (
+    isAdmin &&
+    !isMember
+  ) {
+    return (
+      <Navigate
+        to={`/admin/league/${leagueId}`}
+        replace
+      />
+    );
+  }
+
   const isOwner =
     league.owner ===
     auth.currentUser?.email;
-
-  const isAdmin =
-    auth.currentUser?.email ===
-    "kingarnett87@gmail.com";
 
   return (
     <div
@@ -137,6 +162,19 @@ export default function LeagueDetails() {
       <h1>
         🏈 {league.leagueName}
       </h1>
+
+      {isSeasonLongLeague(
+        league
+      ) && (
+        <div
+          style={{
+            maxWidth: "320px",
+            margin: "0 auto 20px",
+          }}
+        >
+          <BigChallengeBadge />
+        </div>
+      )}
 
       <p>
         <strong>
@@ -251,6 +289,14 @@ export default function LeagueDetails() {
         </p>
       </div>
 
+      <LeagueWeeklyMVP
+        leagueId={leagueId}
+      />
+
+      <LeagueRecords
+        leagueId={leagueId}
+      />
+
       <div
         style={{
           display: "grid",
@@ -343,6 +389,11 @@ export default function LeagueDetails() {
 <LeagueAnnouncements
   leagueId={leagueId}
 />
+
+      <LeagueActivityFeed
+        leagueId={leagueId}
+      />
+
       <div
         style={{
           border:

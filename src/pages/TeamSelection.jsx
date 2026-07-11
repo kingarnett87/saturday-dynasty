@@ -1,7 +1,11 @@
-import { useState } from "react";
-import { useParams } from "react-router-dom";
+import {
+  useEffect,
+  useState
+} from "react";
+import { useParams, Navigate } from "react-router-dom";
 import {
   doc,
+  getDoc,
   setDoc,
   serverTimestamp
 } from "firebase/firestore";
@@ -10,6 +14,23 @@ import { auth, db } from "../firebase";
 
 import PageNav from "../components/PageNav";
 import SeasonCountdown from "../components/SeasonCountdown";
+import RosterLockStatus from "../components/RosterLockStatus";
+import { useSystemMode } from "../hooks/useSystemMode";
+
+import {
+  isRosterEditable,
+  isArmyNavyEditable,
+  getArmyNavyStatusMessage,
+} from "../utils/rosterWindows";
+import { isAdminUser } from "../utils/planPermissions";
+import {
+  addLeagueActivity,
+  getUsernameForUser,
+} from "../utils/leagueActivity";
+import {
+  isSeasonLongLeague,
+  hasCompleteTeamPicks,
+} from "../utils/leagueTypes";
 
 import {
   SEC,
@@ -46,7 +67,167 @@ export default function TeamSelection() {
   const [message, setMessage] =
     useState("");
 
+  const [loading, setLoading] =
+    useState(true);
+
+  const [redirectTo, setRedirectTo] =
+    useState(null);
+
+  const [league, setLeague] =
+    useState(null);
+
+  const {
+    mode,
+    isBetaMode,
+    armyNavyLocked:
+      armyNavyLockedSetting,
+    loading: settingsLoading,
+  } = useSystemMode();
+
+  useEffect(() => {
+    checkAccess();
+  }, [leagueId]);
+
+  const checkAccess = async () => {
+    try {
+      const leagueSnap = await getDoc(
+        doc(
+          db,
+          "leagues",
+          leagueId
+        )
+      );
+
+      if (leagueSnap.exists()) {
+        const leagueData = {
+          id: leagueSnap.id,
+          ...leagueSnap.data(),
+        };
+
+        setLeague(leagueData);
+
+        const isAdmin =
+          isAdminUser(
+            auth.currentUser
+          );
+        const isMember =
+          leagueData.members?.includes(
+            auth.currentUser?.email
+          );
+
+        if (
+          isAdmin &&
+          !isMember
+        ) {
+          setRedirectTo(
+            `/admin/league/${leagueId}`
+          );
+          setLoading(false);
+          return;
+        }
+      }
+
+      await loadMemberData();
+    } catch (error) {
+      console.error(error);
+      setLoading(false);
+    }
+  };
+
+  const loadMemberData = async () => {
+    try {
+      const memberDoc = await getDoc(
+        doc(
+          db,
+          "leagues",
+          leagueId,
+          "members",
+          auth.currentUser.uid
+        )
+      );
+
+      if (memberDoc.exists()) {
+        const data =
+          memberDoc.data();
+
+        setSecTeam(
+          data.secTeam || ""
+        );
+        setBigTenTeam(
+          data.bigTenTeam || ""
+        );
+        setAccTeam(
+          data.accTeam || ""
+        );
+        setBig12Team(
+          data.big12Team || ""
+        );
+        setG5Team(
+          data.g5Team || ""
+        );
+
+        if (
+          data.armyScore != null
+        ) {
+          setArmyScore(
+            String(
+              data.armyScore
+            )
+          );
+        }
+
+        if (
+          data.navyScore != null
+        ) {
+          setNavyScore(
+            String(
+              data.navyScore
+            )
+          );
+        }
+      }
+    } catch (error) {
+      console.error(error);
+      setMessage(error.message);
+    }
+
+    setLoading(false);
+  };
+
   const saveTeams = async () => {
+    const isSeasonLong =
+      isSeasonLongLeague(league);
+
+    const seasonLongPicksLocked =
+      isSeasonLong &&
+      hasCompleteTeamPicks({
+        secTeam,
+        bigTenTeam,
+        accTeam,
+        big12Team,
+        g5Team,
+      });
+
+    if (seasonLongPicksLocked) {
+      return;
+    }
+
+    const rosterOpen =
+      isRosterEditable(mode);
+    const tiebreakerLocked =
+      !isArmyNavyEditable(
+        mode,
+        new Date(),
+        armyNavyLockedSetting
+      );
+
+    if (!rosterOpen) {
+      setMessage(
+        "Roster changes are locked outside the weekly window."
+      );
+      return;
+    }
+
     if (
       !secTeam ||
       !bigTenTeam ||
@@ -61,8 +242,9 @@ export default function TeamSelection() {
     }
 
     if (
-      armyScore === "" ||
-      navyScore === ""
+      !tiebreakerLocked &&
+      (armyScore === "" ||
+        navyScore === "")
     ) {
       setMessage(
         "Please enter Army and Navy scores."
@@ -72,12 +254,34 @@ export default function TeamSelection() {
 
     const confirmSave =
       window.confirm(
-        "Are you sure you want to save your selections? Team selections will lock once the season begins."
+        tiebreakerLocked
+          ? "Save your weekly team changes?"
+          : "Are you sure you want to save your selections?"
       );
 
     if (!confirmSave) return;
 
     try {
+      const payload = {
+        email:
+          auth.currentUser.email,
+        secTeam,
+        bigTenTeam,
+        accTeam,
+        big12Team,
+        g5Team,
+        teamsLocked: false,
+      };
+
+      if (!tiebreakerLocked) {
+        payload.armyScore =
+          Number(armyScore);
+        payload.navyScore =
+          Number(navyScore);
+        payload.predictionTimestamp =
+          serverTimestamp();
+      }
+
       await setDoc(
         doc(
           db,
@@ -86,29 +290,31 @@ export default function TeamSelection() {
           "members",
           auth.currentUser.uid
         ),
-        {
-          email:
-            auth.currentUser.email,
-
-          secTeam,
-          bigTenTeam,
-          accTeam,
-          big12Team,
-          g5Team,
-
-          armyScore:
-            Number(armyScore),
-
-          navyScore:
-            Number(navyScore),
-
-          predictionTimestamp:
-            serverTimestamp(),
-
-          teamsLocked: false
-        },
+        payload,
         { merge: true }
       );
+
+      const username =
+        await getUsernameForUser(
+          auth.currentUser.uid,
+          auth.currentUser.email
+        );
+
+      await addLeagueActivity(
+        leagueId,
+        "pick_update",
+        username,
+        "Updated team selections"
+      );
+
+      if (!tiebreakerLocked) {
+        await addLeagueActivity(
+          leagueId,
+          "army_navy_updated",
+          username,
+          "Updated Army/Navy prediction"
+        );
+      }
 
       setMessage(
         "✅ Teams Saved Successfully!"
@@ -119,17 +325,119 @@ export default function TeamSelection() {
     }
   };
 
+  const rosterOpen =
+    isRosterEditable(mode);
+  const tiebreakerLocked =
+    !isArmyNavyEditable(
+      mode,
+      new Date(),
+      armyNavyLockedSetting
+    );
+  const armyNavyStatus =
+    getArmyNavyStatusMessage(
+      mode,
+      new Date(),
+      armyNavyLockedSetting
+    );
+
+  const isSeasonLong =
+    isSeasonLongLeague(league);
+
+  const seasonLongPicksLocked =
+    isSeasonLong &&
+    hasCompleteTeamPicks({
+      secTeam,
+      bigTenTeam,
+      accTeam,
+      big12Team,
+      g5Team,
+    });
+
+  const teamsEditable =
+    rosterOpen &&
+    !seasonLongPicksLocked;
+  const tiebreakerEditable =
+    rosterOpen &&
+    !tiebreakerLocked;
+
+  const showSaveButton =
+    teamsEditable;
+
+  if (redirectTo) {
+    return (
+      <Navigate
+        to={redirectTo}
+        replace
+      />
+    );
+  }
+
+  if (loading || settingsLoading) {
+    return (
+      <div
+        style={{
+          maxWidth: "800px",
+          margin: "40px auto",
+          textAlign: "center",
+        }}
+      >
+        <PageNav />
+        <p>Loading picks...</p>
+      </div>
+    );
+  }
+
   return (
     <div
       style={{
         maxWidth: "800px",
         margin: "40px auto",
-        textAlign: "center"
+        textAlign: "center",
       }}
     >
       <PageNav />
 
       <SeasonCountdown />
+
+      <RosterLockStatus />
+
+      {seasonLongPicksLocked && (
+        <div
+          style={{
+            background: "#fff3e0",
+            border:
+              "1px solid #ffb74d",
+            borderRadius: "12px",
+            padding: "14px",
+            marginBottom: "20px",
+            fontWeight: "bold",
+          }}
+        >
+          🔒 Season-Long League
+          Picks Locked
+        </div>
+      )}
+
+      {isBetaMode && (
+        <div
+          style={{
+            background: "#fff8e1",
+            border:
+              "1px solid #f0c040",
+            borderRadius: "12px",
+            padding: "12px",
+            marginBottom: "20px",
+          }}
+        >
+          <strong>
+            Beta Mode
+          </strong>
+          {" — "}
+          Team picks and Army/Navy
+          tiebreaker are always
+          editable.
+        </div>
+      )}
 
       <h1>
         🏈 Saturday Dynasty
@@ -144,7 +452,7 @@ export default function TeamSelection() {
           background: "#f5f5f5",
           padding: "20px",
           borderRadius: "12px",
-          marginBottom: "25px"
+          marginBottom: "25px",
         }}
       >
         <h3>
@@ -172,19 +480,16 @@ export default function TeamSelection() {
         </p>
 
         <p>
-          Army vs Navy score prediction
-          serves as the season
-          tiebreaker.
+          Weekly team changes are
+          allowed Sunday 3:00 AM ET
+          through Tuesday 9:00 PM ET.
         </p>
 
-        <p
-          style={{
-            color: "red",
-            fontWeight: "bold"
-          }}
-        >
-          Team selections lock at
-          kickoff of the 2026 season.
+        <p>
+          Army vs Navy score
+          prediction serves as the
+          season tiebreaker and locks
+          at season kickoff.
         </p>
       </div>
 
@@ -192,6 +497,9 @@ export default function TeamSelection() {
 
       <select
         value={secTeam}
+        disabled={
+          !teamsEditable
+        }
         onChange={(e) =>
           setSecTeam(
             e.target.value
@@ -199,7 +507,7 @@ export default function TeamSelection() {
         }
         style={{
           width: "300px",
-          padding: "10px"
+          padding: "10px",
         }}
       >
         <option value="">
@@ -223,6 +531,9 @@ export default function TeamSelection() {
 
       <select
         value={bigTenTeam}
+        disabled={
+          !teamsEditable
+        }
         onChange={(e) =>
           setBigTenTeam(
             e.target.value
@@ -230,7 +541,7 @@ export default function TeamSelection() {
         }
         style={{
           width: "300px",
-          padding: "10px"
+          padding: "10px",
         }}
       >
         <option value="">
@@ -254,6 +565,9 @@ export default function TeamSelection() {
 
       <select
         value={accTeam}
+        disabled={
+          !teamsEditable
+        }
         onChange={(e) =>
           setAccTeam(
             e.target.value
@@ -261,7 +575,7 @@ export default function TeamSelection() {
         }
         style={{
           width: "300px",
-          padding: "10px"
+          padding: "10px",
         }}
       >
         <option value="">
@@ -285,6 +599,9 @@ export default function TeamSelection() {
 
       <select
         value={big12Team}
+        disabled={
+          !teamsEditable
+        }
         onChange={(e) =>
           setBig12Team(
             e.target.value
@@ -292,7 +609,7 @@ export default function TeamSelection() {
         }
         style={{
           width: "300px",
-          padding: "10px"
+          padding: "10px",
         }}
       >
         <option value="">
@@ -316,6 +633,9 @@ export default function TeamSelection() {
 
       <select
         value={g5Team}
+        disabled={
+          !teamsEditable
+        }
         onChange={(e) =>
           setG5Team(
             e.target.value
@@ -323,7 +643,7 @@ export default function TeamSelection() {
         }
         style={{
           width: "300px",
-          padding: "10px"
+          padding: "10px",
         }}
       >
         <option value="">
@@ -353,10 +673,25 @@ export default function TeamSelection() {
         Predict the final score.
       </p>
 
+      <p
+        style={{
+          margin: "0 0 16px",
+          fontWeight: "bold",
+          color: armyNavyStatus.editable
+            ? "green"
+            : "crimson",
+        }}
+      >
+        {armyNavyStatus.message}
+      </p>
+
       <input
         type="number"
         placeholder="Army Score"
         value={armyScore}
+        disabled={
+          !tiebreakerEditable
+        }
         onChange={(e) =>
           setArmyScore(
             e.target.value
@@ -364,7 +699,7 @@ export default function TeamSelection() {
         }
         style={{
           width: "200px",
-          padding: "10px"
+          padding: "10px",
         }}
       />
 
@@ -375,6 +710,9 @@ export default function TeamSelection() {
         type="number"
         placeholder="Navy Score"
         value={navyScore}
+        disabled={
+          !tiebreakerEditable
+        }
         onChange={(e) =>
           setNavyScore(
             e.target.value
@@ -382,22 +720,37 @@ export default function TeamSelection() {
         }
         style={{
           width: "200px",
-          padding: "10px"
+          padding: "10px",
         }}
       />
 
       <br />
       <br />
 
-      <button
-        onClick={saveTeams}
-        style={{
-          padding: "12px 30px",
-          cursor: "pointer"
-        }}
-      >
-        💾 Save My Dynasty
-      </button>
+      {showSaveButton && (
+        <button
+          onClick={saveTeams}
+          style={{
+            padding:
+              "12px 30px",
+            cursor: "pointer",
+          }}
+        >
+          💾 Save My Dynasty
+        </button>
+      )}
+
+      {!teamsEditable && (
+        <p
+          style={{
+            color: "#666",
+            fontWeight: "bold",
+          }}
+        >
+          Picks are read-only until
+          the roster window opens.
+        </p>
+      )}
 
       <br />
       <br />

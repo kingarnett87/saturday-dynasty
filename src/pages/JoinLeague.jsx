@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import {
+  useNavigate,
+  Navigate
+} from "react-router-dom";
 
 import {
   collection,
@@ -14,6 +17,11 @@ import {
 
 import { auth, db } from "../firebase";
 import PageNav from "../components/PageNav";
+import { isPaidEntryLeague, isSeasonLongLeague } from "../utils/leagueTypes";
+import {
+  addLeagueActivity,
+  getUsernameForUser,
+} from "../utils/leagueActivity";
 
 export default function JoinLeague() {
   const [leagueCode, setLeagueCode] =
@@ -26,6 +34,19 @@ export default function JoinLeague() {
     useState(null);
 
   const navigate = useNavigate();
+
+  const isAdmin =
+    auth.currentUser?.email ===
+    "kingarnett87@gmail.com";
+
+  if (isAdmin) {
+    return (
+      <Navigate
+        to="/admin-dashboard"
+        replace
+      />
+    );
+  }
 
   const findLeague = async (e) => {
     e.preventDefault();
@@ -123,6 +144,19 @@ export default function JoinLeague() {
         { merge: true }
       );
 
+      const username =
+        await getUsernameForUser(
+          auth.currentUser.uid,
+          auth.currentUser.email
+        );
+
+      await addLeagueActivity(
+        league.id,
+        "member_joined",
+        username,
+        "Joined the league"
+      );
+
       setMessage(
         "Successfully joined league!"
       );
@@ -152,6 +186,24 @@ export default function JoinLeague() {
       <h1>
         🤝 Join League
       </h1>
+
+      <button
+        onClick={() =>
+          navigate(
+            "/public-leagues"
+          )
+        }
+        style={{
+          padding:
+            "12px 24px",
+          marginBottom:
+            "20px",
+          cursor:
+            "pointer",
+        }}
+      >
+        Browse Public Leagues
+      </button>
 
       <form onSubmit={findLeague}>
         <input
@@ -204,14 +256,18 @@ export default function JoinLeague() {
 
           <p>
             <strong>
-              League Type:
+              Format:
             </strong>{" "}
-            {league.leagueType ||
-              "Free"}
+            {isSeasonLongLeague(
+              league
+            )
+              ? "Big Challenge (Season Long)"
+              : "Standard"}
           </p>
 
-          {league.leagueType ===
-            "Paid" && (
+          {isPaidEntryLeague(
+            league
+          ) && (
             <p>
               <strong>
                 Entry Fee:
@@ -236,8 +292,9 @@ export default function JoinLeague() {
 
           <br />
 
-          {league.leagueType ===
-            "Paid" && (
+          {isPaidEntryLeague(
+            league
+          ) && (
             <div
               style={{
                 background:

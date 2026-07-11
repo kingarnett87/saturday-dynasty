@@ -189,6 +189,48 @@ service cloud.firestore {
         // League deletion workflow
         allow delete: if isAdmin();
       }
+
+      // =========================
+      // leagues/{leagueId}/activity
+      // =========================
+
+      match /activity/{activityId} {
+        allow read: if isSignedIn()
+          && (isLeagueMember(leagueId) || isAdmin());
+
+        allow create: if isSignedIn() && (
+          isAdmin()
+          || isLeagueMember(leagueId)
+          || isLeagueOwner(leagueId)
+        );
+
+        allow update: if false;
+
+        // League deletion workflow
+        allow delete: if isAdmin();
+      }
+
+      // =========================
+      // leagues/{leagueId}/weeklyMVPs
+      // =========================
+
+      match /weeklyMVPs/{weekId} {
+        allow read: if isSignedIn()
+          && (isLeagueMember(leagueId) || isAdmin());
+
+        allow create, update, delete: if isAdmin();
+      }
+
+      // =========================
+      // leagues/{leagueId}/records
+      // =========================
+
+      match /records/{recordId} {
+        allow read: if isSignedIn()
+          && (isLeagueMember(leagueId) || isAdmin());
+
+        allow create, update, delete: if isAdmin();
+      }
     }
 
     // =========================
@@ -237,6 +279,30 @@ service cloud.firestore {
     }
 
     // =========================
+    // ownerUpgradeRequests
+    // =========================
+
+    match /ownerUpgradeRequests/{requestId} {
+      allow read: if isSignedIn() && (
+        isAdmin()
+        || resource.data.uid == request.auth.uid
+      );
+
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == authEmail()
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.currentPlan is string
+        && request.resource.data.requestedPlan in [
+          'Basic', 'Premium', 'Pro', 'Elite'
+        ];
+
+      allow update: if isAdmin();
+
+      allow delete: if false;
+    }
+
+    // =========================
     // deleteRequests
     // =========================
 
@@ -254,6 +320,37 @@ service cloud.firestore {
       allow update: if isAdmin();
 
       allow delete: if false;
+    }
+
+    // =========================
+    // settings (system config)
+    // =========================
+
+    match /settings/{docId} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // =========================
+    // feedback
+    // =========================
+
+    match /feedback/{feedbackId} {
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == authEmail()
+        && request.resource.data.category in [
+          'Bug',
+          'Feature Request',
+          'Confusing',
+          'General Feedback'
+        ]
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.get('reviewed', false) == false;
+
+      allow read, update, delete: if isAdmin();
     }
   }
 }

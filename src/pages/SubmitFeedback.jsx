@@ -1,0 +1,237 @@
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+
+import {
+  addDoc,
+  collection,
+  doc,
+  getDoc,
+  serverTimestamp,
+} from "firebase/firestore";
+
+import { auth, db } from "../firebase";
+import PageNav from "../components/PageNav";
+import {
+  FEEDBACK_CATEGORIES,
+} from "../utils/feedback";
+
+export default function SubmitFeedback() {
+  const navigate = useNavigate();
+
+  const [category, setCategory] =
+    useState(
+      FEEDBACK_CATEGORIES[0]
+    );
+
+  const [message, setMessage] =
+    useState("");
+
+  const [submitting,
+    setSubmitting] =
+    useState(false);
+
+  const [result, setResult] =
+    useState("");
+
+  const submitFeedback =
+    async (e) => {
+      e.preventDefault();
+
+      if (!message.trim()) {
+        setResult(
+          "Please enter your feedback."
+        );
+        return;
+      }
+
+      setSubmitting(true);
+      setResult("");
+
+      try {
+        let username =
+          auth.currentUser?.email ||
+          "User";
+
+        const userDoc = await getDoc(
+          doc(
+            db,
+            "users",
+            auth.currentUser.uid
+          )
+        );
+
+        if (userDoc.exists()) {
+          username =
+            userDoc.data()
+              .username ||
+            username;
+        }
+
+        await addDoc(
+          collection(
+            db,
+            "feedback"
+          ),
+          {
+            uid: auth.currentUser
+              .uid,
+            username,
+            email:
+              auth.currentUser
+                .email,
+            category,
+            message:
+              message.trim(),
+            reviewed: false,
+            createdAt:
+              serverTimestamp(),
+          }
+        );
+
+        setResult(
+          "Thank you! Your feedback has been submitted."
+        );
+        setMessage("");
+
+        setTimeout(() => {
+          navigate("/dashboard");
+        }, 1500);
+      } catch (error) {
+        console.error(error);
+        setResult(
+          error.message ||
+            "Failed to submit feedback."
+        );
+      }
+
+      setSubmitting(false);
+    };
+
+  return (
+    <div
+      style={{
+        maxWidth: "700px",
+        margin: "50px auto",
+        textAlign: "center",
+      }}
+    >
+      <PageNav />
+
+      <h1>
+        💬 Submit Feedback
+      </h1>
+
+      <p>
+        Help us improve Saturday
+        Dynasty.
+      </p>
+
+      <form
+        onSubmit={
+          submitFeedback
+        }
+        style={{
+          textAlign: "left",
+          marginTop: "24px",
+        }}
+      >
+        <label
+          htmlFor="category"
+          style={{
+            display: "block",
+            marginBottom:
+              "8px",
+            fontWeight: "bold",
+          }}
+        >
+          Category
+        </label>
+
+        <select
+          id="category"
+          value={category}
+          onChange={(e) =>
+            setCategory(
+              e.target.value
+            )
+          }
+          style={{
+            width: "100%",
+            padding: "10px",
+            marginBottom:
+              "20px",
+          }}
+        >
+          {FEEDBACK_CATEGORIES.map(
+            (item) => (
+              <option
+                key={item}
+                value={item}
+              >
+                {item}
+              </option>
+            )
+          )}
+        </select>
+
+        <label
+          htmlFor="message"
+          style={{
+            display: "block",
+            marginBottom:
+              "8px",
+            fontWeight: "bold",
+          }}
+        >
+          Message
+        </label>
+
+        <textarea
+          id="message"
+          value={message}
+          onChange={(e) =>
+            setMessage(
+              e.target.value
+            )
+          }
+          rows="6"
+          required
+          style={{
+            width: "100%",
+            padding: "10px",
+            marginBottom:
+              "20px",
+          }}
+          placeholder="Tell us what's on your mind..."
+        />
+
+        <button
+          type="submit"
+          disabled={submitting}
+          style={{
+            padding:
+              "12px 24px",
+            cursor: submitting
+              ? "not-allowed"
+              : "pointer",
+          }}
+        >
+          {submitting
+            ? "Submitting..."
+            : "Submit Feedback"}
+        </button>
+      </form>
+
+      {result && (
+        <p
+          style={{
+            marginTop: "20px",
+            fontWeight: "bold",
+          }}
+        >
+          {result}
+        </p>
+      )}
+    </div>
+  );
+}

@@ -1,6 +1,14 @@
-import { useEffect, useState } from "react";
+import {
+  useEffect,
+  useState
+} from "react";
+
+import { useSystemMode } from "../hooks/useSystemMode";
 
 export default function SeasonCountdown() {
+  const { isBetaMode, loading } =
+    useSystemMode();
+
   const targetDate = new Date(
     "August 29, 2026 12:00:00"
   ).getTime();
@@ -9,6 +17,10 @@ export default function SeasonCountdown() {
     useState({});
 
   useEffect(() => {
+    if (loading || isBetaMode) {
+      return undefined;
+    }
+
     const timer = setInterval(() => {
       const now =
         new Date().getTime();
@@ -61,7 +73,15 @@ export default function SeasonCountdown() {
 
     return () =>
       clearInterval(timer);
-  }, []);
+  }, [
+    loading,
+    isBetaMode,
+    targetDate,
+  ]);
+
+  if (loading || isBetaMode) {
+    return null;
+  }
 
   return (
     <div

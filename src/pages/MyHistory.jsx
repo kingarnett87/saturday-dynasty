@@ -1,4 +1,8 @@
-import { useEffect, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState
+} from "react";
 
 import { auth, db } from "../firebase";
 
@@ -11,10 +15,18 @@ import {
 
 import PageNav from "../components/PageNav";
 import SeasonCountdown from "../components/SeasonCountdown";
+import {
+  formatBreakdown,
+  formatMatchup,
+} from "../utils/formatters";
 
 export default function MyHistory() {
   const [history, setHistory] =
     useState([]);
+
+  const [mvpWeeks,
+    setMvpWeeks] =
+    useState(new Set());
 
   const [loading, setLoading] =
     useState(true);
@@ -51,16 +63,98 @@ export default function MyHistory() {
       data.sort(
         (a, b) =>
           Number(a.week) -
-          Number(b.week)
+            Number(b.week) ||
+          (a.leagueName || "")
+            .localeCompare(
+              b.leagueName || ""
+            ) ||
+          (a.team || "")
+            .localeCompare(
+              b.team || ""
+            )
       );
 
       setHistory(data);
+
+      const leagueIds = [
+        ...new Set(
+          data
+            .map(
+              (item) =>
+                item.leagueId
+            )
+            .filter(Boolean)
+        ),
+      ];
+
+      const mvpKeySet =
+        new Set();
+
+      await Promise.all(
+        leagueIds.map(
+          async (leagueId) => {
+            try {
+              const mvpSnapshot =
+                await getDocs(
+                  collection(
+                    db,
+                    "leagues",
+                    leagueId,
+                    "weeklyMVPs"
+                  )
+                );
+
+              for (const mvpDoc of mvpSnapshot.docs) {
+                const mvpData =
+                  mvpDoc.data();
+
+                if (
+                  mvpData.memberId ===
+                  auth.currentUser
+                    .uid
+                ) {
+                  mvpKeySet.add(
+                    `${leagueId}-${mvpData.week}`
+                  );
+                }
+              }
+            } catch (error) {
+              console.error(error);
+            }
+          }
+        )
+      );
+
+      setMvpWeeks(mvpKeySet);
     } catch (error) {
       console.error(error);
     }
 
     setLoading(false);
   };
+
+  const weekGroups = useMemo(() => {
+    const groups = new Map();
+
+    for (const item of history) {
+      const weekKey =
+        String(item.week);
+
+      if (!groups.has(weekKey)) {
+        groups.set(weekKey, []);
+      }
+
+      groups.get(weekKey).push(item);
+    }
+
+    return Array.from(
+      groups.entries()
+    ).sort(
+      ([weekA], [weekB]) =>
+        Number(weekA) -
+        Number(weekB)
+    );
+  }, [history]);
 
   const seasonTotal =
     history.reduce(
@@ -70,31 +164,46 @@ export default function MyHistory() {
       0
     );
 
-  const totalWeeks =
-    history.length;
+  const uniqueWeeks =
+    weekGroups.length;
 
   const averageScore =
-    totalWeeks > 0
+    uniqueWeeks > 0
       ? (
-          seasonTotal /
-          totalWeeks
+          seasonTotal / uniqueWeeks
         ).toFixed(2)
       : 0;
 
-  const bestWeek =
-    history.length > 0
-      ? history.reduce(
-          (best, current) =>
+  const bestWeek = useMemo(() => {
+    let best = null;
+
+    for (const [
+      week,
+      entries,
+    ] of weekGroups) {
+      const weekTotal =
+        entries.reduce(
+          (sum, item) =>
+            sum +
             Number(
-              current.points
-            ) >
-            Number(
-              best.points
-            )
-              ? current
-              : best
-        )
-      : null;
+              item.points || 0
+            ),
+          0
+        );
+
+      if (
+        !best ||
+        weekTotal > best.total
+      ) {
+        best = {
+          week,
+          total: weekTotal,
+        };
+      }
+    }
+
+    return best;
+  }, [weekGroups]);
 
   if (loading) {
     return (
@@ -157,7 +266,7 @@ export default function MyHistory() {
           <strong>
             Weeks Scored:
           </strong>{" "}
-          {totalWeeks}
+          {uniqueWeeks}
         </p>
 
         <p>
@@ -172,70 +281,157 @@ export default function MyHistory() {
             <strong>
               Best Week:
             </strong>{" "}
-            Week{" "}
-            {
-              bestWeek.week
-            }{" "}
-            (
-            {
-              bestWeek.points
-            }{" "}
-            pts)
+            Week {bestWeek.week} (
+            {bestWeek.total} pts)
           </p>
         )}
       </div>
 
-      {history.length ===
-        0 && (
+      {history.length === 0 && (
         <div>
           <h3>
-            No scores have
-            been recorded yet.
+            No scores have been
+            recorded yet.
           </h3>
 
           <p>
-            Check back after
-            Week 1 to see your
-            season progress.
+            Check back after Week
+            1 to see your season
+            progress.
           </p>
         </div>
       )}
 
-      {history.map(
-        (item) => (
+      {weekGroups.map(
+        ([week, entries]) => (
           <div
-            key={item.id}
+            key={week}
             style={{
               border:
                 "1px solid #ccc",
               borderRadius:
-                "10px",
+                "12px",
               padding:
-                "15px",
+                "20px",
               marginBottom:
-                "15px",
+                "20px",
+              textAlign: "left",
             }}
           >
-            <h3>
-              Week{" "}
-              {item.week}
+            <h3
+              style={{
+                marginTop: 0,
+                textAlign:
+                  "center",
+              }}
+            >
+              Week {week}
             </h3>
 
-            <p>
-              <strong>
-                {
-                  item.team
-                }
-              </strong>
-            </p>
+            {entries.map((item) => {
+              const breakdownLines =
+                formatBreakdown(
+                  item.breakdown
+                );
 
-            <p>
-              +
-              {
-                item.points
-              }{" "}
-              Points
-            </p>
+              const isMvp =
+                item.leagueId &&
+                mvpWeeks.has(
+                  `${item.leagueId}-${item.week}`
+                );
+
+              return (
+                <div
+                  key={item.id}
+                  style={{
+                    borderTop:
+                      "1px solid #eee",
+                    paddingTop:
+                      "12px",
+                    marginTop:
+                      "12px",
+                  }}
+                >
+                  {item.leagueName && (
+                    <p
+                      style={{
+                        margin:
+                          "0 0 6px",
+                        fontSize:
+                          "0.85rem",
+                        color: "#666",
+                      }}
+                    >
+                      {
+                        item.leagueName
+                      }
+                    </p>
+                  )}
+
+                  <p
+                    style={{
+                      margin:
+                        "0 0 6px",
+                      fontWeight:
+                        "bold",
+                    }}
+                  >
+                    {formatMatchup(
+                      item
+                    )}
+                  </p>
+
+                  <p
+                    style={{
+                      margin:
+                        "0 0 6px",
+                    }}
+                  >
+                    +
+                    {item.points}{" "}
+                    Points
+                    {isMvp && (
+                      <span
+                        style={{
+                          marginLeft:
+                            "8px",
+                          color:
+                            "#f57f17",
+                          fontWeight:
+                            "bold",
+                        }}
+                      >
+                        🏆 MVP
+                      </span>
+                    )}
+                  </p>
+
+                  {breakdownLines.length >
+                    0 && (
+                    <ul
+                      style={{
+                        margin: 0,
+                        paddingLeft:
+                          "20px",
+                        color: "#444",
+                      }}
+                    >
+                      {breakdownLines.map(
+                        (line) => (
+                          <li
+                            key={
+                              line
+                            }
+                          >
+                            {line}
+                          </li>
+                        )
+                      )}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )
       )}

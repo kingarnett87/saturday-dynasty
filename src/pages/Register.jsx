@@ -131,6 +131,19 @@ export default function Register() {
         return;
       }
 
+      if (
+        (
+          username.match(
+            /\d/g
+          ) || []
+        ).length < 2
+      ) {
+        setError(
+          "Username must contain at least 2 numbers."
+        );
+        return;
+      }
+
       if (!city.trim()) {
         setError(
           "City is required."
@@ -141,6 +154,13 @@ export default function Register() {
       if (!state) {
         setError(
           "Please select a state."
+        );
+        return;
+      }
+
+      if (!/\d/.test(password)) {
+        setError(
+          "Password must contain at least 1 number."
         );
         return;
       }

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 
 import {
   addDoc,
@@ -25,6 +26,8 @@ export default function OwnerApplication() {
   const isAdmin =
     auth.currentUser?.email ===
     "kingarnett87@gmail.com";
+
+  const navigate = useNavigate();
 
   const submitApplication = async () => {
     if (!reason.trim()) {
@@ -116,16 +119,33 @@ export default function OwnerApplication() {
         </h1>
 
         <p>
-          Administrators do not
-          require League Owner
-          approval.
+          League owner applications
+          and plan upgrades are not
+          available for admin
+          accounts.
         </p>
 
         <p>
-          You have unlimited
-          league creation
-          privileges.
+          Use Admin Dashboard and
+          Admin Scoring for league
+          management.
         </p>
+
+        <button
+          onClick={() =>
+            navigate(
+              "/admin-dashboard"
+            )
+          }
+          style={{
+            padding:
+              "12px 24px",
+            marginTop:
+              "10px",
+          }}
+        >
+          Admin Dashboard
+        </button>
       </div>
     );
   }

@@ -1,57 +1,64 @@
-import { useEffect, useState } from "react";
+import {
+  useEffect,
+  useState
+} from "react";
 
 import {
   collection,
   query,
   orderBy,
   limit,
-  getDocs
+  onSnapshot
 } from "firebase/firestore";
 
 import { db } from "../firebase";
+import {
+  formatAnnouncementDate
+} from "../utils/formatters";
 
 export default function LeagueAnnouncements({
   leagueId
 }) {
-  const [announcements, setAnnouncements] =
+  const [announcements,
+    setAnnouncements] =
     useState([]);
 
   useEffect(() => {
-    loadAnnouncements();
-  }, []);
+    const q = query(
+      collection(
+        db,
+        "leagues",
+        leagueId,
+        "announcements"
+      ),
+      orderBy(
+        "createdAt",
+        "desc"
+      ),
+      limit(10)
+    );
 
-  const loadAnnouncements = async () => {
-    try {
-      const q = query(
-        collection(
-          db,
-          "leagues",
-          leagueId,
-          "announcements"
-        ),
-        orderBy(
-          "createdAt",
-          "desc"
-        ),
-        limit(5)
+    const unsubscribe =
+      onSnapshot(
+        q,
+        (snapshot) => {
+          setAnnouncements(
+            snapshot.docs.map(
+              (doc) => ({
+                id: doc.id,
+                ...doc.data(),
+              })
+            )
+          );
+        },
+        (error) => {
+          console.error(error);
+        }
       );
 
-      const snapshot =
-        await getDocs(q);
-
-      const data =
-        snapshot.docs.map(
-          (doc) => ({
-            id: doc.id,
-            ...doc.data(),
-          })
-        );
-
-      setAnnouncements(data);
-    } catch (error) {
-      console.error(error);
-    }
-  };
+    return () =>
+      unsubscribe();
+  }, [leagueId]);
 
   return (
     <div
@@ -83,9 +90,31 @@ export default function LeagueAnnouncements({
                 "15px",
               paddingBottom:
                 "10px",
+              textAlign: "left",
             }}
           >
-            <p>
+            <p
+              style={{
+                margin: "0 0 6px",
+                fontSize: "0.85rem",
+                color: "#666",
+              }}
+            >
+              <strong>
+                {item.createdByUsername ||
+                  item.createdBy}
+              </strong>
+              {" · "}
+              {formatAnnouncementDate(
+                item.createdAt
+              )}
+            </p>
+
+            <p
+              style={{
+                margin: 0,
+              }}
+            >
               {item.message}
             </p>
           </div>

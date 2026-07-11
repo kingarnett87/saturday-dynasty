@@ -2,9 +2,14 @@ import { useState } from "react";
 import {
   addDoc,
   collection,
+  doc,
+  getDoc,
   serverTimestamp
 } from "firebase/firestore";
 import { auth, db } from "../firebase";
+import {
+  addLeagueActivity,
+} from "../utils/leagueActivity";
 
 export default function PostAnnouncement({
   leagueId,
@@ -21,7 +26,29 @@ export default function PostAnnouncement({
 
   const postAnnouncement =
     async () => {
+      if (!message.trim()) {
+        return;
+      }
+
       try {
+        let createdByUsername =
+          auth.currentUser.email;
+
+        const userDoc = await getDoc(
+          doc(
+            db,
+            "users",
+            auth.currentUser.uid
+          )
+        );
+
+        if (userDoc.exists()) {
+          createdByUsername =
+            userDoc.data()
+              .username ||
+            createdByUsername;
+        }
+
         await addDoc(
           collection(
             db,
@@ -30,12 +57,20 @@ export default function PostAnnouncement({
             "announcements"
           ),
           {
-            message,
+            message: message.trim(),
             createdBy:
               auth.currentUser.email,
+            createdByUsername,
             createdAt:
-              serverTimestamp()
+              serverTimestamp(),
           }
+        );
+
+        await addLeagueActivity(
+          leagueId,
+          "announcement_posted",
+          createdByUsername,
+          "Posted an announcement"
         );
 
         setMessage("");
@@ -56,7 +91,7 @@ export default function PostAnnouncement({
         borderRadius:
           "12px",
         padding: "20px",
-        marginTop: "20px"
+        marginTop: "20px",
       }}
     >
       <h2>
@@ -72,7 +107,7 @@ export default function PostAnnouncement({
         }
         rows="4"
         style={{
-          width: "100%"
+          width: "100%",
         }}
       />
 

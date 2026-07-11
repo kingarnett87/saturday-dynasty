@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { collection, getDocs } from "firebase/firestore";
-import { db } from "../firebase";
+import { auth, db } from "../firebase";
+
+import {
+  canViewTiebreaker,
+  hasTiebreakerSubmission
+} from "../utils/tiebreakerPrivacy";
 
 export default function LeagueMembers() {
   const { leagueId } = useParams();
@@ -85,15 +90,30 @@ export default function LeagueMembers() {
 
             <hr />
 
-            <p>
-              <strong>Army Prediction:</strong>{" "}
-              {member.armyScore ?? "-"}
-            </p>
+            {canViewTiebreaker(
+              member.id,
+              auth.currentUser
+            ) ? (
+              <>
+                <p>
+                  <strong>Army Prediction:</strong>{" "}
+                  {member.armyScore ?? "-"}
+                </p>
 
-            <p>
-              <strong>Navy Prediction:</strong>{" "}
-              {member.navyScore ?? "-"}
-            </p>
+                <p>
+                  <strong>Navy Prediction:</strong>{" "}
+                  {member.navyScore ?? "-"}
+                </p>
+              </>
+            ) : (
+              <p>
+                {hasTiebreakerSubmission(
+                  member
+                )
+                  ? "Tiebreaker Submitted"
+                  : "-"}
+              </p>
+            )}
 
             <hr />
 

@@ -14,6 +14,7 @@ import Profile from "./pages/Profile";
 
 import CreateLeague from "./pages/CreateLeague";
 import JoinLeague from "./pages/JoinLeague";
+import PublicLeagues from "./pages/PublicLeagues";
 
 import LeagueDetails from "./pages/LeagueDetails";
 import TeamSelection from "./pages/TeamSelection";
@@ -22,12 +23,19 @@ import Standings from "./pages/Standings";
 
 import MyHistory from "./pages/MyHistory";
 import WeeklyResults from "./pages/WeeklyResults";
+import SubmitFeedback from "./pages/SubmitFeedback";
 
 import AdminScoring from "./pages/AdminScoring";
 import AdminDashboard from "./pages/AdminDashboard";
 import AdminMemberSync from "./pages/AdminMemberSync";
+import AdminLeagueView from "./pages/AdminLeagueView";
+import AdminLeagueHistory from "./pages/AdminLeagueHistory";
+import AdminManage from "./pages/AdminManage";
+import AdminFeedback from "./pages/AdminFeedback";
+import AdminOwnerApplications from "./pages/AdminOwnerApplications";
 
 import OwnerApplication from "./pages/OwnerApplication";
+import OwnerUpgrade from "./pages/OwnerUpgrade";
 import LeagueSettings from "./pages/LeagueSettings";
 
 import TermsOfService from "./pages/TermsOfService";
@@ -121,10 +129,28 @@ function App() {
         />
 
         <Route
+          path="/public-leagues"
+          element={
+            <ProtectedRoute>
+              <PublicLeagues />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
           path="/history"
           element={
             <ProtectedRoute>
               <MyHistory />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/feedback"
+          element={
+            <ProtectedRoute>
+              <SubmitFeedback />
             </ProtectedRoute>
           }
         />
@@ -148,10 +174,46 @@ function App() {
         />
 
         <Route
+          path="/owner-upgrade"
+          element={
+            <ProtectedRoute>
+              <OwnerUpgrade />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
           path="/admin-dashboard"
           element={
             <ProtectedRoute>
               <AdminDashboard />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/manage"
+          element={
+            <ProtectedRoute>
+              <AdminManage />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/owner-applications"
+          element={
+            <ProtectedRoute>
+              <AdminOwnerApplications />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/feedback"
+          element={
+            <ProtectedRoute>
+              <AdminFeedback />
             </ProtectedRoute>
           }
         />
@@ -170,6 +232,24 @@ function App() {
           element={
             <ProtectedRoute>
               <AdminMemberSync />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/league/:leagueId"
+          element={
+            <ProtectedRoute>
+              <AdminLeagueView />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/league/:leagueId/history"
+          element={
+            <ProtectedRoute>
+              <AdminLeagueHistory />
             </ProtectedRoute>
           }
         />

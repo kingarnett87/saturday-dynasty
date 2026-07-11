@@ -1,342 +1,106 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-
-import {
-  collection,
-  getDocs,
-  getDoc,
-  updateDoc,
-  deleteDoc,
-  doc,
-  query,
-  where,
-  serverTimestamp
-} from "firebase/firestore";
+import { onAuthStateChanged } from "firebase/auth";
 
 import {
   auth,
-  db
 } from "../firebase";
 
 import PageNav from "../components/PageNav";
+import AdminMissionControl from "../components/AdminMissionControl";
+
+import { useMissionControl } from "../hooks/useMissionControl";
+import { isAdminUser } from "../utils/planPermissions";
+import { writeSystemSettings } from "../utils/systemSettingsWrite";
 
 import {
-  getOwnerPlanFromApplication
-} from "../utils/planPermissions";
+  importWeekResultsForWeek,
+  processLeagueScores,
+} from "../utils/adminWeekOperations";
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
 
-  const [applications, setApplications] =
-    useState([]);
+  const [authReady, setAuthReady] =
+    useState(false);
 
-  const [deleteRequests, setDeleteRequests] =
-    useState([]);
+  const [isAdmin, setIsAdmin] =
+    useState(false);
 
-  const [userCount, setUserCount] =
-    useState(0);
+  const {
+    mode: systemMode,
+    currentWeek,
+    armyNavyLocked,
+    loading: systemLoading,
+    userCount,
+    leagueCount,
+    memberCount,
+    activityCount,
+    lastImportWeek,
+    lastProcessedWeek,
+    statsLoading,
+  } = useMissionControl();
 
-  const [leagueCount, setLeagueCount] =
-    useState(0);
+  const [systemSaving,
+    setSystemSaving] =
+    useState(false);
 
-  const [paidLeagueCount, setPaidLeagueCount] =
-    useState(0);
+  const [advanceWeekRunning,
+    setAdvanceWeekRunning] =
+    useState(false);
 
-  const [freeLeagueCount, setFreeLeagueCount] =
-    useState(0);
+  const [advanceWeekProgress,
+    setAdvanceWeekProgress] =
+    useState("");
+
+  const [advanceWeekResult,
+    setAdvanceWeekResult] =
+    useState("");
+
+  const missionControlLoading =
+    systemLoading || statsLoading;
 
   useEffect(() => {
-    loadDashboard();
+    const unsubscribe =
+      onAuthStateChanged(
+        auth,
+        (user) => {
+          const admin =
+            isAdminUser(user);
+
+          console.log(
+            "AdminDashboard auth state",
+            {
+              userEmail:
+                user?.email ?? null,
+              isAdmin: admin,
+              uid:
+                user?.uid ?? null,
+            }
+          );
+
+          setIsAdmin(admin);
+          setAuthReady(true);
+        }
+      );
+
+    return unsubscribe;
   }, []);
 
-  const loadDashboard = async () => {
-    try {
-      const applicationSnapshot =
-        await getDocs(
-          collection(
-            db,
-            "ownerApplications"
-          )
-        );
+  if (!authReady) {
+    return (
+      <div
+        style={{
+          textAlign: "center",
+          marginTop: "50px",
+        }}
+      >
+        Loading admin dashboard...
+      </div>
+    );
+  }
 
-      setApplications(
-        applicationSnapshot.docs.map(
-          (doc) => ({
-            id: doc.id,
-            ...doc.data(),
-          })
-        )
-      );
-
-      try {
-        const deleteSnapshot =
-          await getDocs(
-            collection(
-              db,
-              "deleteRequests"
-            )
-          );
-
-        setDeleteRequests(
-          deleteSnapshot.docs.map(
-            (doc) => ({
-              id: doc.id,
-              ...doc.data(),
-            })
-          )
-        );
-      } catch {
-        setDeleteRequests([]);
-      }
-
-      const usersSnapshot =
-        await getDocs(
-          collection(db, "users")
-        );
-
-      setUserCount(
-        usersSnapshot.size
-      );
-
-      const leaguesSnapshot =
-        await getDocs(
-          collection(db, "leagues")
-        );
-
-      const leagues =
-        leaguesSnapshot.docs.map(
-          (doc) => doc.data()
-        );
-
-      setLeagueCount(
-        leagues.length
-      );
-
-      setPaidLeagueCount(
-        leagues.filter(
-          (league) =>
-            league.leagueType ===
-            "Paid"
-        ).length
-      );
-
-      setFreeLeagueCount(
-        leagues.filter(
-          (league) =>
-            league.leagueType !==
-            "Paid"
-        ).length
-      );
-    } catch (error) {
-      console.error(error);
-    }
-  };
-
-  const approveApplication =
-    async (application) => {
-      try {
-        await updateDoc(
-          doc(
-            db,
-            "users",
-            application.userId
-          ),
-          {
-            isLeagueOwner: true,
-
-            ownerStatus:
-              "Approved",
-
-            ownerPlan:
-              getOwnerPlanFromApplication(
-                application.applicationType
-              ),
-          }
-        );
-
-        await updateDoc(
-          doc(
-            db,
-            "ownerApplications",
-            application.id
-          ),
-          {
-            status:
-              "Approved",
-          }
-        );
-
-        loadDashboard();
-      } catch (error) {
-        console.error(error);
-      }
-    };
-
-  const rejectApplication =
-    async (application) => {
-      try {
-        await updateDoc(
-          doc(
-            db,
-            "ownerApplications",
-            application.id
-          ),
-          {
-            status:
-              "Rejected",
-          }
-        );
-
-        loadDashboard();
-      } catch (error) {
-        console.error(error);
-      }
-    };
-
-  const approveDeleteRequest =
-    async (request) => {
-      try {
-        const leagueRef = doc(
-          db,
-          "leagues",
-          request.leagueId
-        );
-
-        const leagueSnap =
-          await getDoc(leagueRef);
-
-        if (!leagueSnap.exists()) {
-          throw new Error(
-            "League not found"
-          );
-        }
-
-        const league =
-          leagueSnap.data();
-
-        if (
-          league.owner !==
-          request.ownerEmail
-        ) {
-          throw new Error(
-            "Owner mismatch"
-          );
-        }
-
-        if (league.isAdminLeague) {
-          throw new Error(
-            "Cannot delete admin league"
-          );
-        }
-
-        const memberCount =
-          league.members?.length || 0;
-
-        if (memberCount >= 10) {
-          throw new Error(
-            "League has too many members"
-          );
-        }
-
-        const membersSnapshot =
-          await getDocs(
-            collection(
-              db,
-              "leagues",
-              request.leagueId,
-              "members"
-            )
-          );
-
-        for (const memberDoc of membersSnapshot.docs) {
-          await deleteDoc(
-            memberDoc.ref
-          );
-        }
-
-        const announcementsSnapshot =
-          await getDocs(
-            collection(
-              db,
-              "leagues",
-              request.leagueId,
-              "announcements"
-            )
-          );
-
-        for (const announcementDoc of announcementsSnapshot.docs) {
-          await deleteDoc(
-            announcementDoc.ref
-          );
-        }
-
-        const weeklyScoresSnapshot =
-          await getDocs(
-            query(
-              collection(
-                db,
-                "weeklyScores"
-              ),
-              where(
-                "leagueId",
-                "==",
-                request.leagueId
-              )
-            )
-          );
-
-        for (const weeklyScoreDoc of weeklyScoresSnapshot.docs) {
-          await deleteDoc(
-            weeklyScoreDoc.ref
-          );
-        }
-
-        await deleteDoc(leagueRef);
-
-        await updateDoc(
-          doc(
-            db,
-            "deleteRequests",
-            request.id
-          ),
-          {
-            status: "Completed",
-            deletedAt:
-              serverTimestamp(),
-          }
-        );
-
-        loadDashboard();
-      } catch (error) {
-        console.error(error);
-      }
-    };
-
-  const rejectDeleteRequest =
-    async (request) => {
-      try {
-        await updateDoc(
-          doc(
-            db,
-            "deleteRequests",
-            request.id
-          ),
-          {
-            status:
-              "Rejected",
-          }
-        );
-
-        loadDashboard();
-      } catch (error) {
-        console.error(error);
-      }
-    };
-
-  if (
-    auth.currentUser?.email !==
-    "kingarnett87@gmail.com"
-  ) {
+  if (!isAdmin) {
     return (
       <div
         style={{
@@ -351,12 +115,169 @@ export default function AdminDashboard() {
     );
   }
 
-  const pendingApplications =
-    applications.filter(
-      (app) =>
-        app.status ===
-        "Pending"
-    ).length;
+  const updateSystemSettings =
+    async (
+      updates,
+      errorLabel
+    ) => {
+      try {
+        setSystemSaving(true);
+
+        await writeSystemSettings(
+          updates,
+          errorLabel
+        );
+      } catch (error) {
+        console.error(
+          errorLabel,
+          {
+            code: error?.code,
+            message:
+              error?.message,
+            userEmail:
+              auth.currentUser
+                ?.email ?? null,
+            isAdmin: isAdminUser(
+              auth.currentUser
+            ),
+            payload: updates,
+          }
+        );
+        alert(
+          "Failed to update system settings."
+        );
+        throw error;
+      } finally {
+        setSystemSaving(false);
+      }
+    };
+
+  const setSystemMode = async (
+    mode
+  ) => {
+    try {
+      await updateSystemSettings(
+        { mode },
+        "MODE SWITCH"
+      );
+    } catch {
+      // logged above
+    }
+  };
+
+  const changeCurrentWeek = async (
+    delta
+  ) => {
+    const nextWeek = Math.min(
+      20,
+      Math.max(
+        1,
+        Number(currentWeek || 1) +
+          delta
+      )
+    );
+
+    try {
+      await updateSystemSettings(
+        {
+          currentWeek: nextWeek,
+        },
+        "CURRENT WEEK"
+      );
+    } catch {
+      // logged above
+    }
+  };
+
+  const setArmyNavyLock = async (
+    locked
+  ) => {
+    try {
+      await updateSystemSettings(
+        {
+          armyNavyLocked: locked,
+        },
+        "ARMY NAVY LOCK"
+      );
+    } catch {
+      // logged above
+    }
+  };
+
+  const advanceWeek = async () => {
+    if (
+      advanceWeekRunning ||
+      systemSaving ||
+      systemLoading
+    ) {
+      return;
+    }
+
+    const week = Number(
+      currentWeek || 1
+    );
+
+    if (week >= 20) {
+      setAdvanceWeekResult(
+        "Already at the final week."
+      );
+      return;
+    }
+
+    setAdvanceWeekRunning(true);
+    setAdvanceWeekProgress("");
+    setAdvanceWeekResult("");
+
+    try {
+      setAdvanceWeekProgress(
+        "Importing scores..."
+      );
+
+      await importWeekResultsForWeek(
+        week
+      );
+
+      setAdvanceWeekProgress(
+        "Processing standings..."
+      );
+
+      await processLeagueScores({
+        processedWeek: week,
+        activityMessage: `Week ${week} processed successfully`,
+      });
+
+      setAdvanceWeekProgress(
+        "Advancing week..."
+      );
+
+      await updateSystemSettings(
+        {
+          currentWeek: week + 1,
+        },
+        "ADVANCE WEEK"
+      );
+
+      setAdvanceWeekProgress(
+        "Done."
+      );
+
+      setAdvanceWeekResult(
+        `Week ${week} processed successfully.\nAdvanced to Week ${week + 1}.`
+      );
+    } catch (error) {
+      console.error(
+        "ADVANCE WEEK ERROR",
+        error
+      );
+      setAdvanceWeekProgress("");
+      setAdvanceWeekResult(
+        error.message ||
+          "Advance week failed."
+      );
+    } finally {
+      setAdvanceWeekRunning(false);
+    }
+  };
 
   return (
     <div
@@ -372,242 +293,398 @@ export default function AdminDashboard() {
         Admin Dashboard
       </h1>
 
-      <hr />
-
-      <h2>
-        📊 Platform Statistics
-      </h2>
-
-      <p>
-        Total Users:
-        {" "}
-        {userCount}
-      </p>
-
-      <p>
-        Total Leagues:
-        {" "}
-        {leagueCount}
-      </p>
-
-      <p>
-        Free Leagues:
-        {" "}
-        {freeLeagueCount}
-      </p>
-
-      <p>
-        Paid Leagues:
-        {" "}
-        {paidLeagueCount}
-      </p>
-
-      <p>
-        Pending Applications:
-        {" "}
-        {pendingApplications}
-      </p>
-
-      <button
-        onClick={() =>
-          navigate(
-            "/admin-member-sync"
-          )
+      <AdminMissionControl
+        loading={
+          missionControlLoading
         }
+        mode={systemMode}
+        currentWeek={currentWeek}
+        userCount={userCount}
+        leagueCount={leagueCount}
+        memberCount={memberCount}
+        armyNavyLocked={
+          armyNavyLocked
+        }
+        lastImportWeek={
+          lastImportWeek
+        }
+        lastProcessedWeek={
+          lastProcessedWeek
+        }
+        activityCount={
+          activityCount
+        }
+      />
+
+      <div
         style={{
-          marginTop: "10px",
-          padding: "10px 20px",
-          cursor: "pointer",
+          display: "flex",
+          gap: "12px",
+          flexWrap: "wrap",
+          marginBottom: "24px",
         }}
       >
-        🔧 Member Sync Repair
-      </button>
+        <button
+          onClick={() =>
+            navigate(
+              "/admin/manage"
+            )
+          }
+          style={{
+            padding:
+              "12px 24px",
+            cursor: "pointer",
+          }}
+        >
+          Manage Leagues
+        </button>
 
-      <hr />
+        <button
+          onClick={() =>
+            navigate(
+              "/admin/owner-applications"
+            )
+          }
+          style={{
+            padding:
+              "12px 24px",
+            cursor: "pointer",
+          }}
+        >
+          Owner Applications
+        </button>
 
-      <h2>
-        👑 Owner Applications
-      </h2>
-
-      {applications.length ===
-        0 && (
-        <p>
-          No Applications Found
-        </p>
-      )}
-
-      {applications.map(
-        (app) => (
-          <div
-            key={app.id}
-            style={{
-              border:
-                "1px solid #ccc",
-              borderRadius:
-                "10px",
-              padding:
-                "20px",
-              marginBottom:
-                "20px",
-            }}
-          >
-            <h3>
-              {app.email}
-            </h3>
-
-            <p>
-              <strong>
-                Plan:
-              </strong>{" "}
-              {
-                app.applicationType
-              }
-            </p>
-
-            <p>
-              <strong>
-                Status:
-              </strong>{" "}
-              {app.status}
-            </p>
-
-            <p>
-              <strong>
-                Reason:
-              </strong>
-            </p>
-
-            <p>
-              {app.reason}
-            </p>
-
-            {app.status ===
-              "Pending" && (
-              <>
-                <button
-                  onClick={() =>
-                    approveApplication(
-                      app
-                    )
-                  }
-                >
-                  Approve
-                </button>
-
-                <button
-                  onClick={() =>
-                    rejectApplication(
-                      app
-                    )
-                  }
-                  style={{
-                    marginLeft:
-                      "10px",
-                  }}
-                >
-                  Reject
-                </button>
-              </>
-            )}
-          </div>
-        )
-      )}
-
-      <hr />
+        <button
+          onClick={() =>
+            navigate(
+              "/admin/feedback"
+            )
+          }
+          style={{
+            padding:
+              "12px 24px",
+            cursor: "pointer",
+          }}
+        >
+          Feedback Management
+        </button>
+      </div>
 
       <h2>
-        🗑️ League Delete Requests
+        ⚙️ System Controls
       </h2>
 
-      {deleteRequests.length ===
-        0 && (
-        <p>
-          No Delete Requests
-        </p>
-      )}
+      <div
+        style={{
+          border:
+            "1px solid #ccc",
+          borderRadius:
+            "12px",
+          padding: "20px",
+          marginBottom:
+            "20px",
+        }}
+      >
+        <h3
+          style={{
+            marginTop: 0,
+          }}
+        >
+          System Mode
+        </h3>
 
-      {deleteRequests.map(
-        (request) => (
-          <div
-            key={request.id}
+        <div
+          style={{
+            display: "flex",
+            gap: "10px",
+            flexWrap: "wrap",
+            marginBottom:
+              "20px",
+          }}
+        >
+          <button
+            onClick={() =>
+              setSystemMode(
+                "beta"
+              )
+            }
+            disabled={
+              systemSaving ||
+              systemLoading
+            }
             style={{
-              border:
-                "1px solid #ccc",
-              borderRadius:
-                "10px",
               padding:
-                "20px",
-              marginBottom:
-                "20px",
+                "10px 20px",
+              cursor: "pointer",
+              fontWeight:
+                systemMode ===
+                "beta"
+                  ? "bold"
+                  : "normal",
+              background:
+                systemMode ===
+                "beta"
+                  ? "#fff8e1"
+                  : "#fff",
             }}
           >
-            <h3>
-              {
-                request.leagueName
-              }
-            </h3>
+            Beta
+          </button>
 
-            <p>
-              <strong>
-                Owner:
-              </strong>{" "}
-              {
-                request.ownerEmail
-              }
-            </p>
+          <button
+            onClick={() =>
+              setSystemMode(
+                "live"
+              )
+            }
+            disabled={
+              systemSaving ||
+              systemLoading
+            }
+            style={{
+              padding:
+                "10px 20px",
+              cursor: "pointer",
+              fontWeight:
+                systemMode ===
+                "live"
+                  ? "bold"
+                  : "normal",
+              background:
+                systemMode ===
+                "live"
+                  ? "#e8f5e9"
+                  : "#fff",
+            }}
+          >
+            Live
+          </button>
+        </div>
 
-            <p>
-              <strong>
-                Status:
-              </strong>{" "}
-              {
-                request.status
-              }
-            </p>
+        <h3>
+          Advance Week
+        </h3>
 
-            <p>
-              <strong>
-                Reason:
-              </strong>
-            </p>
+        <p
+          style={{
+            margin: "0 0 12px",
+            color: "#444",
+          }}
+        >
+          Import scores, process
+          standings, and advance
+          to the next week in
+          one step.
+        </p>
 
-            <p>
-              {
-                request.reason
-              }
-            </p>
+        <button
+          onClick={advanceWeek}
+          disabled={
+            advanceWeekRunning ||
+            systemSaving ||
+            systemLoading ||
+            Number(
+              currentWeek || 1
+            ) >= 20
+          }
+          style={{
+            padding:
+              "12px 24px",
+            cursor:
+              advanceWeekRunning
+                ? "not-allowed"
+                : "pointer",
+            fontWeight: "bold",
+            marginBottom:
+              "12px",
+          }}
+        >
+          🚀 Advance Week
+        </button>
 
-            {request.status ===
-              "Pending" && (
-              <>
-                <button
-                  onClick={() =>
-                    approveDeleteRequest(
-                      request
-                    )
-                  }
-                >
-                  Approve
-                </button>
+        {advanceWeekProgress && (
+          <p
+            style={{
+              margin: "8px 0",
+              fontWeight: "bold",
+            }}
+          >
+            {advanceWeekProgress}
+          </p>
+        )}
 
-                <button
-                  onClick={() =>
-                    rejectDeleteRequest(
-                      request
-                    )
-                  }
-                  style={{
-                    marginLeft:
-                      "10px",
-                  }}
-                >
-                  Reject
-                </button>
-              </>
-            )}
-          </div>
-        )
-      )}
+        {advanceWeekResult && (
+          <p
+            style={{
+              margin: "8px 0",
+              whiteSpace: "pre-line",
+              color:
+                advanceWeekResult.includes(
+                  "failed"
+                ) ||
+                advanceWeekResult.includes(
+                  "Already"
+                )
+                  ? "#c62828"
+                  : "#2e7d32",
+            }}
+          >
+            {advanceWeekResult}
+          </p>
+        )}
+
+        <h3>
+          Current Week
+        </h3>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems:
+              "center",
+            gap: "12px",
+          }}
+        >
+          <button
+            onClick={() =>
+              changeCurrentWeek(
+                -1
+              )
+            }
+            disabled={
+              systemSaving ||
+              systemLoading ||
+              Number(
+                currentWeek
+              ) <= 1
+            }
+            style={{
+              padding:
+                "8px 16px",
+              cursor: "pointer",
+            }}
+          >
+            -
+          </button>
+
+          <span
+            style={{
+              fontSize:
+                "1.1rem",
+              fontWeight:
+                "bold",
+              minWidth:
+                "90px",
+              textAlign:
+                "center",
+            }}
+          >
+            Week{" "}
+            {currentWeek || 1}
+          </span>
+
+          <button
+            onClick={() =>
+              changeCurrentWeek(
+                1
+              )
+            }
+            disabled={
+              systemSaving ||
+              systemLoading ||
+              Number(
+                currentWeek
+              ) >= 20
+            }
+            style={{
+              padding:
+                "8px 16px",
+              cursor: "pointer",
+            }}
+          >
+            +
+          </button>
+        </div>
+
+        <h3>
+          Army/Navy Status
+        </h3>
+
+        <p
+          style={{
+            margin: "0 0 12px",
+            fontWeight: "bold",
+          }}
+        >
+          {armyNavyLocked
+            ? "🔒 Locked"
+            : "🟢 Editable"}
+        </p>
+
+        <div
+          style={{
+            display: "flex",
+            gap: "10px",
+            flexWrap: "wrap",
+            marginBottom:
+              "16px",
+          }}
+        >
+          <button
+            onClick={() =>
+              setArmyNavyLock(
+                true
+              )
+            }
+            disabled={
+              systemSaving ||
+              systemLoading ||
+              armyNavyLocked ===
+                true
+            }
+            style={{
+              padding:
+                "10px 20px",
+              cursor: "pointer",
+            }}
+          >
+            Lock Army/Navy
+          </button>
+
+          <button
+            onClick={() =>
+              setArmyNavyLock(
+                false
+              )
+            }
+            disabled={
+              systemSaving ||
+              systemLoading ||
+              armyNavyLocked ===
+                false
+            }
+            style={{
+              padding:
+                "10px 20px",
+              cursor: "pointer",
+            }}
+          >
+            Unlock Army/Navy
+          </button>
+        </div>
+
+        <p
+          style={{
+            margin:
+              "16px 0 0",
+            color: "#555",
+          }}
+        >
+          {systemMode === "beta"
+            ? "Beta mode: roster locks disabled, admin controls current week."
+            : "Live mode: roster windows and Army/Navy season lock are active."}
+        </p>
+      </div>
     </div>
   );
 }

@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import {
+  useParams,
+  useSearchParams
+} from "react-router-dom";
 import {
   collection,
   getDocs,
@@ -7,11 +10,23 @@ import {
   getDoc
 } from "firebase/firestore";
 
-import { db } from "../firebase";
+import { auth, db } from "../firebase";
 import PageNav from "../components/PageNav";
+import AdminReadOnlyBanner from "../components/AdminReadOnlyBanner";
+
+import {
+  canViewTiebreaker,
+  hasTiebreakerSubmission
+} from "../utils/tiebreakerPrivacy";
 
 export default function Members() {
   const { leagueId } = useParams();
+  const [searchParams] =
+    useSearchParams();
+  const isAdminView =
+    searchParams.get(
+      "adminView"
+    ) === "1";
 
   const [members, setMembers] = useState([]);
 
@@ -100,6 +115,10 @@ export default function Members() {
     >
       <PageNav />
 
+      {isAdminView && (
+        <AdminReadOnlyBanner />
+      )}
+
       <h1>🏈 League Members</h1>
 
       <h3>
@@ -176,15 +195,30 @@ export default function Members() {
 
           <h3>Tiebreaker</h3>
 
-          <p>
-            <strong>Army:</strong>{" "}
-            {member.armyScore ?? "-"}
-          </p>
+          {canViewTiebreaker(
+            member.id,
+            auth.currentUser
+          ) ? (
+            <>
+              <p>
+                <strong>Army:</strong>{" "}
+                {member.armyScore ?? "-"}
+              </p>
 
-          <p>
-            <strong>Navy:</strong>{" "}
-            {member.navyScore ?? "-"}
-          </p>
+              <p>
+                <strong>Navy:</strong>{" "}
+                {member.navyScore ?? "-"}
+              </p>
+            </>
+          ) : (
+            <p>
+              {hasTiebreakerSubmission(
+                member
+              )
+                ? "Tiebreaker Submitted"
+                : "-"}
+            </p>
+          )}
         </div>
       ))}
     </div>

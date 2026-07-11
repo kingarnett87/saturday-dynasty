@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Navigate } from "react-router-dom";
 
 import {
@@ -7,17 +7,32 @@ import {
   getDocs,
   updateDoc,
   deleteDoc,
-  doc
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
 import PageNav from "../components/PageNav";
+import { useSystemMode } from "../hooks/useSystemMode";
+import {
+  importWeekResultsForWeek,
+  processLeagueScores,
+} from "../utils/adminWeekOperations";
 
 export default function AdminScoring() {
   const [team, setTeam] = useState("");
   const [week, setWeek] = useState("");
   const [points, setPoints] = useState("");
   const [message, setMessage] = useState("");
+
+  const { currentWeek } =
+    useSystemMode();
+
+  useEffect(() => {
+    if (currentWeek) {
+      setWeek(
+        String(currentWeek)
+      );
+    }
+  }, [currentWeek]);
 
   if (
     auth.currentUser?.email !==
@@ -55,114 +70,142 @@ export default function AdminScoring() {
     }
   };
 
+  const importWeekResults =
+    async () => {
+      if (!week) {
+        setMessage(
+          "Please enter a week number to import."
+        );
+        return;
+      }
+
+      const weekNumber =
+        Number(week);
+
+      try {
+        setMessage(
+          "Importing week results..."
+        );
+
+        const result =
+          await importWeekResultsForWeek(
+            weekNumber
+          );
+
+        setMessage(
+          `Imported ${result.imported} teams. Skipped ${result.skipped} teams.`
+        );
+      } catch (error) {
+        console.error(
+          "importWeekResults error:",
+          error
+        );
+        setMessage(error.message);
+      }
+    };
+
+  const resetBetaScores =
+    async () => {
+      const confirmation =
+        window.prompt(
+          "Type RESET to continue."
+        );
+
+      if (confirmation !== "RESET") {
+        setMessage("Beta reset cancelled.");
+        return;
+      }
+
+      try {
+        setMessage(
+          "Resetting beta scores..."
+        );
+
+        const teamScoresSnapshot =
+          await getDocs(
+            collection(
+              db,
+              "teamScores"
+            )
+          );
+
+        for (const scoreDoc of teamScoresSnapshot.docs) {
+          await deleteDoc(
+            scoreDoc.ref
+          );
+        }
+
+        const weeklyScoresSnapshot =
+          await getDocs(
+            collection(
+              db,
+              "weeklyScores"
+            )
+          );
+
+        for (const weeklyScoreDoc of weeklyScoresSnapshot.docs) {
+          await deleteDoc(
+            weeklyScoreDoc.ref
+          );
+        }
+
+        const leaguesSnapshot =
+          await getDocs(
+            collection(db, "leagues")
+          );
+
+        let membersReset = 0;
+
+        for (const league of leaguesSnapshot.docs) {
+          const membersSnapshot =
+            await getDocs(
+              collection(
+                db,
+                "leagues",
+                league.id,
+                "members"
+              )
+            );
+
+          for (const member of membersSnapshot.docs) {
+            await updateDoc(
+              member.ref,
+              {
+                totalPoints: 0,
+              }
+            );
+
+            membersReset += 1;
+          }
+        }
+
+        setMessage(
+          `Beta scores reset successfully.\n\nTeam Scores Deleted: ${teamScoresSnapshot.docs.length}\nWeekly Scores Deleted: ${weeklyScoresSnapshot.docs.length}\nMembers Reset: ${membersReset}`
+        );
+      } catch (error) {
+        console.error(error);
+        setMessage(error.message);
+      }
+    };
+
   const processScores = async () => {
     try {
       setMessage(
         "Processing Scores..."
       );
 
-      const leaguesSnapshot =
-        await getDocs(
-          collection(db, "leagues")
-        );
+      const weekNumber =
+        Number(week) ||
+        Number(currentWeek) ||
+        1;
 
-      const scoreSnapshot =
-        await getDocs(
-          collection(db, "teamScores")
-        );
-
-      const scores =
-        scoreSnapshot.docs.map(
-          (doc) => doc.data()
-        );
-
-      const weeklyScoresSnapshot =
-        await getDocs(
-          collection(
-            db,
-            "weeklyScores"
-          )
-        );
-
-      for (const weeklyScoreDoc of weeklyScoresSnapshot.docs) {
-        await deleteDoc(
-          weeklyScoreDoc.ref
-        );
-      }
-
-      for (const league of leaguesSnapshot.docs) {
-        const leagueId = league.id;
-
-        const membersSnapshot =
-          await getDocs(
-            collection(
-              db,
-              "leagues",
-              leagueId,
-              "members"
-            )
-          );
-
-        for (const member of membersSnapshot.docs) {
-          const memberData =
-            member.data();
-
-          let totalPoints = 0;
-
-          const teams = [
-            memberData.secTeam,
-            memberData.bigTenTeam,
-            memberData.accTeam,
-            memberData.big12Team,
-            memberData.g5Team,
-          ];
-
-          for (const score of scores) {
-            if (
-              teams.includes(
-                score.team
-              )
-            ) {
-              totalPoints +=
-                Number(
-                  score.points
-                ) || 0;
-
-              await addDoc(
-                collection(
-                  db,
-                  "weeklyScores"
-                ),
-                {
-                  userId:
-                    member.id,
-                  leagueId,
-                  week: score.week,
-                  team: score.team,
-                  points:
-                    score.points,
-                }
-              );
-            }
-          }
-
-          await updateDoc(
-            doc(
-              db,
-              "leagues",
-              leagueId,
-              "members",
-              member.id
-            ),
-            {
-              totalPoints,
-            }
-          );
-        }
-      }
+      const result =
+        await processLeagueScores({
+          processedWeek: weekNumber,
+        });
 
       setMessage(
-        "Scores Processed Successfully!"
+        `Scores Processed Successfully!\n\nProcessed Members: ${result.processedMembers}\nWeekly Scores Created: ${result.weeklyScoresCreated}\nLeagues Processed: ${result.leaguesProcessed}`
       );
     } catch (error) {
       console.error(error);
@@ -259,6 +302,39 @@ export default function AdminScoring() {
 
       <button
         onClick={
+          importWeekResults
+        }
+        style={{
+          padding:
+            "10px 20px",
+          marginRight: "10px",
+          cursor: "pointer",
+        }}
+      >
+        Import Week Results
+      </button>
+
+      <br />
+      <br />
+
+      <button
+        onClick={
+          resetBetaScores
+        }
+        style={{
+          padding:
+            "10px 20px",
+          cursor: "pointer",
+        }}
+      >
+        🗑 Reset Beta Scores
+      </button>
+
+      <br />
+      <br />
+
+      <button
+        onClick={
           processScores
         }
         style={{
@@ -273,7 +349,13 @@ export default function AdminScoring() {
       <br />
       <br />
 
-      <h3>{message}</h3>
+      <h3
+        style={{
+          whiteSpace: "pre-line",
+        }}
+      >
+        {message}
+      </h3>
     </div>
   );
 }

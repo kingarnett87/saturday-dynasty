@@ -19,8 +19,17 @@ import {
   getPlanLimits,
   canCreateLeague,
   canCreatePublicLeague,
+  canCreateBigChallengeLeague,
   isAdminUser
 } from "../utils/planPermissions";
+import {
+  addLeagueActivity,
+  getUsernameForUser,
+} from "../utils/leagueActivity";
+import {
+  LEAGUE_TYPE_STANDARD,
+  LEAGUE_TYPE_SEASON_LONG,
+} from "../utils/leagueTypes";
 
 export default function CreateLeague() {
   const [leagueName, setLeagueName] =
@@ -28,6 +37,12 @@ export default function CreateLeague() {
 
   const [isPublic, setIsPublic] =
     useState(false);
+
+  const [leagueFormat,
+    setLeagueFormat] =
+    useState(
+      LEAGUE_TYPE_STANDARD
+    );
 
   const [message, setMessage] =
     useState("");
@@ -133,6 +148,76 @@ export default function CreateLeague() {
           return;
         }
 
+        if (
+          leagueFormat ===
+            LEAGUE_TYPE_SEASON_LONG &&
+          userData?.ownerPlan ===
+            "Elite" &&
+          !isAdmin
+        ) {
+          let bigChallengeCount = 0;
+
+          try {
+            const ownerLeaguesSnapshot =
+              await getDocs(
+                query(
+                  collection(
+                    db,
+                    "leagues"
+                  ),
+                  where(
+                    "ownerId",
+                    "==",
+                    auth.currentUser.uid
+                  )
+                )
+              );
+
+            bigChallengeCount =
+              ownerLeaguesSnapshot.docs.filter(
+                (leagueDoc) =>
+                  leagueDoc.data()
+                    .leagueType ===
+                  LEAGUE_TYPE_SEASON_LONG
+              ).length;
+          } catch {
+            const ownerLeaguesSnapshot =
+              await getDocs(
+                query(
+                  collection(
+                    db,
+                    "leagues"
+                  ),
+                  where(
+                    "owner",
+                    "==",
+                    auth.currentUser.email
+                  )
+                )
+              );
+
+            bigChallengeCount =
+              ownerLeaguesSnapshot.docs.filter(
+                (leagueDoc) =>
+                  leagueDoc.data()
+                    .leagueType ===
+                  LEAGUE_TYPE_SEASON_LONG
+              ).length;
+          }
+
+          if (
+            !canCreateBigChallengeLeague(
+              user,
+              bigChallengeCount
+            )
+          ) {
+            setMessage(
+              "Elite owners may only create one Big Challenge league."
+            );
+            return;
+          }
+        }
+
         const leagueCode =
           Math.random()
             .toString(36)
@@ -154,6 +239,10 @@ export default function CreateLeague() {
                 auth.currentUser
                   .email,
 
+              ownerId:
+                auth.currentUser
+                  .uid,
+
               ownerPlan:
                 isAdmin
                   ? "Admin"
@@ -172,15 +261,24 @@ export default function CreateLeague() {
               isPublic:
                 isAdmin
                   ? true
-                  : isPublic,
+                  : canCreatePublicLeague(
+                      user
+                    ) && isPublic,
 
               requiresApproval:
-                isPublic,
+                isAdmin
+                  ? true
+                  : canCreatePublicLeague(
+                      user
+                    ) && isPublic,
 
               isAdminLeague:
                 isAdmin,
 
               leagueType:
+                leagueFormat,
+
+              entryType:
                 "Free",
 
               createdAt:
@@ -202,6 +300,19 @@ export default function CreateLeague() {
             totalPoints: 0,
           },
           { merge: true }
+        );
+
+        const username =
+          await getUsernameForUser(
+            auth.currentUser.uid,
+            auth.currentUser.email
+          );
+
+        await addLeagueActivity(
+          leagueRef.id,
+          "league_created",
+          username,
+          "Created the league"
         );
 
         setMessage(
@@ -345,6 +456,62 @@ export default function CreateLeague() {
 
         <br />
         <br />
+
+        <h3>
+          League Type
+        </h3>
+
+        <label
+          style={{
+            display: "block",
+            marginBottom: "8px",
+          }}
+        >
+          <input
+            type="radio"
+            name="leagueFormat"
+            value={
+              LEAGUE_TYPE_STANDARD
+            }
+            checked={
+              leagueFormat ===
+              LEAGUE_TYPE_STANDARD
+            }
+            onChange={() =>
+              setLeagueFormat(
+                LEAGUE_TYPE_STANDARD
+              )
+            }
+          />{" "}
+          Standard
+        </label>
+
+        <label
+          style={{
+            display: "block",
+            marginBottom:
+              "16px",
+          }}
+        >
+          <input
+            type="radio"
+            name="leagueFormat"
+            value={
+              LEAGUE_TYPE_SEASON_LONG
+            }
+            checked={
+              leagueFormat ===
+              LEAGUE_TYPE_SEASON_LONG
+            }
+            onChange={() =>
+              setLeagueFormat(
+                LEAGUE_TYPE_SEASON_LONG
+              )
+            }
+          />{" "}
+          Big Challenge (Season
+          Long)
+        </label>
 
         {canCreatePublicLeague(
           user

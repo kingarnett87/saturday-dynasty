@@ -8,6 +8,14 @@ export const OWNER_PLANS = {
 
 const ADMIN_EMAIL = "kingarnett87@gmail.com";
 
+const PLAN_RANK = {
+  None: 0,
+  Basic: 1,
+  Premium: 2,
+  Pro: 3,
+  Elite: 4,
+};
+
 const PLAN_CONFIG = {
   Basic: {
     maxLeagues: 1,
@@ -69,6 +77,54 @@ export function getOwnerPlanFromApplication(applicationType) {
   }
 
   return OWNER_PLANS.NONE;
+}
+
+export function canUpgradeToPlan(
+  currentPlan,
+  requestedPlan
+) {
+  const currentRank =
+    PLAN_RANK[currentPlan] ?? 0;
+  const requestedRank =
+    PLAN_RANK[requestedPlan] ?? 0;
+
+  return (
+    requestedRank > currentRank
+  );
+}
+
+export function getUpgradeablePlans(
+  currentPlan
+) {
+  const currentRank =
+    PLAN_RANK[currentPlan] ?? 0;
+
+  return Object.entries(
+    PLAN_RANK
+  )
+    .filter(
+      ([plan, rank]) =>
+        rank > currentRank &&
+        plan !== "None"
+    )
+    .map(([plan]) => plan);
+}
+
+export function canCreateBigChallengeLeague(
+  user,
+  existingBigChallengeCount
+) {
+  if (isAdminUser(user)) {
+    return true;
+  }
+
+  if (user?.ownerPlan !== "Elite") {
+    return true;
+  }
+
+  return (
+    existingBigChallengeCount < 1
+  );
 }
 
 export function canCreateLeague(user) {

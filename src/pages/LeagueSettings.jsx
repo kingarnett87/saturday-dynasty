@@ -15,6 +15,10 @@ import {
 
 import { auth, db } from "../firebase";
 import PageNav from "../components/PageNav";
+import {
+  isPaidEntryLeague,
+  isSeasonLongLeague,
+} from "../utils/leagueTypes";
 
 export default function LeagueSettings() {
   const { leagueId } = useParams();
@@ -219,14 +223,26 @@ export default function LeagueSettings() {
       </h2>
 
       <p>
-        League Type:
+        Format:
         {" "}
-        {league.leagueType ||
-          "Free"}
+        {isSeasonLongLeague(league)
+          ? "Big Challenge (Season Long)"
+          : "Standard"}
       </p>
 
-      {league.leagueType ===
-        "Paid" && (
+      <p>
+        Entry Type:
+        {" "}
+        {league.entryType ||
+          (league.leagueType ===
+          "Paid"
+            ? "Paid"
+            : "Free")}
+      </p>
+
+      {isPaidEntryLeague(
+        league
+      ) && (
         <p>
           Entry Fee:
           {" "}
