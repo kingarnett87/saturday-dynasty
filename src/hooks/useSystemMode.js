@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useRef,
   useState
 } from "react";
 
@@ -12,6 +13,10 @@ import { db } from "../firebase";
 import {
   DEFAULT_SYSTEM_SETTINGS,
   isBetaMode,
+  parseArmyNavyLocked,
+  parseCurrentWeek,
+  parseRosterPickOverride,
+  setCachedSystemMode,
 } from "../utils/systemMode";
 
 export {
@@ -19,14 +24,111 @@ export {
   isBetaMode,
 };
 
+const systemSettingsSubscribers =
+  new Set();
+
+export function applySystemSettingsPatch(
+  patch
+) {
+  systemSettingsSubscribers.forEach(
+    (notify) => notify(patch)
+  );
+}
+
+function mergeSystemSettings(
+  snapshotData
+) {
+  const armyNavyLocked =
+    parseArmyNavyLocked(
+      snapshotData.armyNavyLocked
+    );
+
+  const rosterPickOverride =
+    parseRosterPickOverride(
+      snapshotData.rosterPickOverride,
+      DEFAULT_SYSTEM_SETTINGS.rosterPickOverride
+    );
+
+  const currentWeek =
+    parseCurrentWeek(
+      snapshotData.currentWeek,
+      DEFAULT_SYSTEM_SETTINGS.currentWeek
+    );
+
+  return {
+    ...DEFAULT_SYSTEM_SETTINGS,
+    ...snapshotData,
+    currentWeek,
+    armyNavyLocked,
+    rosterPickOverride,
+  };
+}
+
+function applyMergedSettings(
+  merged
+) {
+  setCachedSystemMode(
+    merged.mode ||
+      DEFAULT_SYSTEM_SETTINGS.mode
+  );
+
+  return merged;
+}
+
 export function useSystemMode() {
   const [settings, setSettings] =
     useState(
       DEFAULT_SYSTEM_SETTINGS
     );
 
+  const [
+    rawFirestoreArmyNavyLocked,
+    setRawFirestoreArmyNavyLocked,
+  ] = useState(undefined);
+
   const [loading, setLoading] =
     useState(true);
+
+  const prevArmyNavyLockedRef =
+    useRef(null);
+
+  const prevCurrentWeekRef =
+    useRef(null);
+
+  useEffect(() => {
+    const notify = (patch) => {
+      setSettings((prev) => {
+        const merged =
+          applyMergedSettings(
+            mergeSystemSettings({
+              ...prev,
+              ...patch,
+            })
+          );
+
+        return merged;
+      });
+
+      if (
+        patch.armyNavyLocked !==
+        undefined
+      ) {
+        setRawFirestoreArmyNavyLocked(
+          patch.armyNavyLocked
+        );
+      }
+    };
+
+    systemSettingsSubscribers.add(
+      notify
+    );
+
+    return () => {
+      systemSettingsSubscribers.delete(
+        notify
+      );
+    };
+  }, []);
 
   useEffect(() => {
     const systemRef = doc(
@@ -39,21 +141,99 @@ export function useSystemMode() {
       onSnapshot(
         systemRef,
         (snapshot) => {
-          if (snapshot.exists()) {
-            setSettings({
-              ...DEFAULT_SYSTEM_SETTINGS,
-              ...snapshot.data(),
-            });
-          } else {
-            setSettings(
-              DEFAULT_SYSTEM_SETTINGS
+          const snapshotData =
+            snapshot.exists()
+              ? snapshot.data()
+              : {};
+
+          const merged =
+            applyMergedSettings(
+              mergeSystemSettings(
+                snapshotData
+              )
             );
+
+          const rawValue =
+            snapshotData.armyNavyLocked;
+
+          console.log(
+            "[useSystemMode] snapshot received",
+            {
+              exists:
+                snapshot.exists(),
+              fromCache:
+                snapshot.metadata
+                  .fromCache,
+              hasPendingWrites:
+                snapshot.metadata
+                  .hasPendingWrites,
+              rawFirestoreData:
+                snapshotData,
+            }
+          );
+
+          console.log(
+            "[useSystemMode] armyNavyLocked value",
+            {
+              raw: rawValue,
+              parsed:
+                merged.armyNavyLocked,
+            }
+          );
+
+          setRawFirestoreArmyNavyLocked(
+            rawValue
+          );
+
+          const previousValue =
+            prevArmyNavyLockedRef.current;
+
+          const newValue =
+            merged.armyNavyLocked;
+
+          if (
+            previousValue !==
+            newValue
+          ) {
+            prevArmyNavyLockedRef.current =
+              newValue;
           }
 
+          const previousWeek =
+            prevCurrentWeekRef.current;
+
+          const newWeek =
+            merged.currentWeek;
+
+          if (
+            previousWeek !== newWeek
+          ) {
+            console.log(
+              "[useSystemMode] currentWeek listener update",
+              {
+                previousWeek,
+                newWeek,
+                rawFirestoreValue:
+                  snapshotData.currentWeek,
+              }
+            );
+
+            prevCurrentWeekRef.current =
+              newWeek;
+          }
+
+          setSettings(merged);
           setLoading(false);
         },
         (error) => {
-          console.error(error);
+          console.error(
+            "[useSystemMode] settings/system listener error",
+            {
+              code: error?.code,
+              message:
+                error?.message,
+            }
+          );
           setLoading(false);
         }
       );
@@ -68,11 +248,12 @@ export function useSystemMode() {
   return {
     mode,
     currentWeek:
-      settings.currentWeek ??
-      DEFAULT_SYSTEM_SETTINGS.currentWeek,
+      settings.currentWeek,
     armyNavyLocked:
-      settings.armyNavyLocked ??
-      DEFAULT_SYSTEM_SETTINGS.armyNavyLocked,
+      settings.armyNavyLocked,
+    rosterPickOverride:
+      settings.rosterPickOverride,
+    rawFirestoreArmyNavyLocked,
     lastImportWeek:
       settings.lastImportWeek ??
       DEFAULT_SYSTEM_SETTINGS.lastImportWeek,

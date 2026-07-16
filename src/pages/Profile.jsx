@@ -1,3 +1,4 @@
+import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 
 import {
@@ -7,7 +8,8 @@ import {
   collection,
   getDocs,
   query,
-  where
+  where,
+  deleteField,
 } from "firebase/firestore";
 
 import {
@@ -17,20 +19,54 @@ import {
 import { auth, db } from "../firebase";
 
 import PageNav from "../components/PageNav";
+import AppShell from "../components/layout/AppShell";
+import UsernameChangeSection from "../components/profile/UsernameChangeSection";
+import { useSignOut } from "../components/auth/SignOutProvider";
+import { Button, Card, Badge, StatCard } from "../components/ui";
+import Logo from "../components/common/Logo";
+import AppLoading from "../components/common/AppLoading";
 
 import {
-  getPlanLimits
+  getEffectivePlanLimits,
 } from "../utils/planPermissions";
+import { useAppBetaMode } from "../hooks/useAppBetaMode";
+import BetaTesterBadge from "../components/common/BetaTesterBadge";
+import SubscriptionManagementSection from "../components/profile/SubscriptionManagementSection";
+import {
+  getFoundingOwnerPriceLabel,
+} from "../utils/subscriptionAccess";
+import {
+  getPeakMemberCountFromLeagues,
+} from "../utils/subscriptionMetrics";
+import {
+  ensureOfficialLeagueMembership,
+} from "../utils/flagshipLeague";
+import {
+  getPendingUsernameChangeRequest,
+} from "../utils/usernameChangeRequests";
 
 export default function Profile() {
+  const { requestSignOut } =
+    useSignOut();
+  const { isBetaMode } =
+    useAppBetaMode();
+
   const [userData, setUserData] =
     useState(null);
+
+  const [loading, setLoading] =
+    useState(true);
+
+  const [loadError, setLoadError] =
+    useState("");
 
   const [message, setMessage] =
     useState("");
 
-  const [username, setUsername] =
-    useState("");
+  const [
+    pendingUsernameRequest,
+    setPendingUsernameRequest,
+  ] = useState(null);
 
   const [city, setCity] =
     useState("");
@@ -41,64 +77,121 @@ export default function Profile() {
   const [leagueCount, setLeagueCount] =
     useState(0);
 
+  const [
+    peakMemberCount,
+    setPeakMemberCount,
+  ] = useState(0);
+
   useEffect(() => {
     loadUser();
   }, []);
 
   const loadUser = async () => {
+    setLoading(true);
+    setLoadError("");
+
     try {
+      const currentUser =
+        auth.currentUser;
+
+      if (!currentUser) {
+        setLoadError(
+          "You must be signed in to view your profile."
+        );
+        return;
+      }
+
+      await ensureOfficialLeagueMembership(
+        {
+          uid: currentUser.uid,
+          email: currentUser.email,
+        }
+      );
+
       const userDoc = await getDoc(
         doc(
           db,
           "users",
-          auth.currentUser.uid
+          currentUser.uid
         )
       );
 
-      if (userDoc.exists()) {
-        const data =
-          userDoc.data();
-
-        setUserData(data);
-
-        setUsername(
-          data.username || ""
+      if (!userDoc.exists()) {
+        setLoadError(
+          "Profile not found. Please try signing out and back in."
         );
-
-        setCity(
-          data.city || ""
-        );
-
-        setState(
-          data.state || ""
-        );
-
-        const leagueQuery =
-          query(
-            collection(
-              db,
-              "leagues"
-            ),
-            where(
-              "owner",
-              "==",
-              auth.currentUser.email
-            )
-          );
-
-        const leagueSnapshot =
-          await getDocs(
-            leagueQuery
-          );
-
-        setLeagueCount(
-          leagueSnapshot.size
-        );
+        return;
       }
+
+      const data = userDoc.data();
+
+      setUserData(data);
+      setCity(data.city || "");
+      setState(data.state || "");
+
+      const pendingRequest =
+        await getPendingUsernameChangeRequest(
+          currentUser.uid
+        );
+      setPendingUsernameRequest(
+        pendingRequest
+      );
+
+      const leagueQuery = query(
+        collection(db, "leagues"),
+        where(
+          "owner",
+          "==",
+          currentUser.email
+        )
+      );
+
+      const leagueSnapshot =
+        await getDocs(leagueQuery);
+
+      setLeagueCount(
+        leagueSnapshot.size
+      );
+      setPeakMemberCount(
+        getPeakMemberCountFromLeagues(
+          leagueSnapshot.docs
+        )
+      );
     } catch (error) {
       console.error(error);
+      setLoadError(
+        error?.message ||
+          "Failed to load profile."
+      );
+    } finally {
+      setLoading(false);
     }
   };
+
+  const dismissNotification =
+    async () => {
+      try {
+        await updateDoc(
+          doc(
+            db,
+            "users",
+            auth.currentUser.uid
+          ),
+          {
+            usernameChangeNotification:
+              deleteField(),
+          }
+        );
+
+        setUserData((current) => ({
+          ...current,
+          usernameChangeNotification:
+            null,
+        }));
+      } catch (error) {
+        console.error(error);
+      }
+    };
 
   const resendVerification =
     async () => {
@@ -129,9 +222,8 @@ export default function Profile() {
             auth.currentUser.uid
           ),
           {
-            username,
             city,
-            state
+            state,
           }
         );
 
@@ -149,23 +241,46 @@ export default function Profile() {
       }
     };
 
-  if (!userData) {
+  if (loading) {
     return (
-      <div
-        style={{
-          textAlign: "center",
-          marginTop: "50px"
-        }}
-      >
-        Loading Profile...
-      </div>
+      <AppShell>
+        <AppLoading message="Loading profile..." />
+      </AppShell>
     );
   }
 
-  const planLimits =
-    getPlanLimits(
-      userData.ownerPlan
+  if (!userData) {
+    return (
+      <AppShell className="sd-page--narrow">
+        <PageNav />
+        <div className="sd-alert sd-alert--warning">
+          {loadError ||
+            "Unable to load your profile."}
+        </div>
+      </AppShell>
     );
+  }
+
+  const displayUsername =
+    userData.username || "Player";
+
+  const scrollToAccountInfo =
+    () => {
+      const section =
+        document.getElementById(
+          "account-info"
+        );
+
+      if (section) {
+        section.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }
+    };
+
+  const planLimits =
+    getEffectivePlanLimits(userData);
 
   const maxLeaguesDisplay =
     planLimits.maxLeagues === 999999
@@ -177,282 +292,293 @@ export default function Profile() {
       ? "Unlimited"
       : planLimits.maxMembers;
 
-  return (
-    <div
-      style={{
-        maxWidth: "900px",
-        margin: "40px auto",
-        textAlign: "center"
-      }}
-    >
-      <PageNav />
+  const notification =
+    userData.usernameChangeNotification;
 
-      <h1>
-        👤 My Profile
+  return (
+    <AppShell className="sd-page--narrow">
+      <div className="sd-profile-page__nav sd-profile-page__nav--desktop">
+        <PageNav />
+      </div>
+
+      <h1 className="sd-profile-page-title">
+        Profile
       </h1>
 
-      <div
-        style={{
-          border:
-            "1px solid #ccc",
-          borderRadius:
-            "12px",
-          padding: "20px",
-          marginBottom:
-            "20px"
-        }}
-      >
-        <h2>
-          Account Information
-        </h2>
+      <section className="sd-profile-quick">
+        <div className="sd-profile-quick__actions">
+          <Button
+            variant="secondary"
+            onClick={
+              scrollToAccountInfo
+            }
+          >
+            Edit Profile
+          </Button>
+          <Button
+            variant="danger"
+            onClick={requestSignOut}
+          >
+            Logout
+          </Button>
+        </div>
+      </section>
 
-        <p>
-          Username
-        </p>
+      {userData.requiresUsernameChange && (
+        <div className="sd-alert sd-alert--warning">
+          An administrator requires
+          you to request a username
+          change.
+          {userData.usernameChangeReason && (
+            <>
+              {" "}
+              Reason:{" "}
+              {userData.usernameChangeReason}
+            </>
+          )}
+        </div>
+      )}
 
-        <input
-          value={username}
-          onChange={(e) =>
-            setUsername(
-              e.target.value
-            )
-          }
-          style={{
-            width: "300px",
-            padding: "10px"
-          }}
-        />
-
-        <br />
-        <br />
-
-        <p>
-          <strong>
-            Email:
-          </strong>{" "}
-          {userData.email}
-        </p>
-
-        <p>
-          City
-        </p>
-
-        <input
-          value={city}
-          onChange={(e) =>
-            setCity(
-              e.target.value
-            )
-          }
-          style={{
-            width: "300px",
-            padding: "10px"
-          }}
-        />
-
-        <br />
-        <br />
-
-        <p>
-          State
-        </p>
-
-        <input
-          value={state}
-          onChange={(e) =>
-            setState(
-              e.target.value
-            )
-          }
-          style={{
-            width: "300px",
-            padding: "10px"
-          }}
-        />
-
-        <br />
-        <br />
-
-        <button
-          onClick={
-            saveProfile
-          }
-        >
-          Save Changes
-        </button>
-
-        <br />
-        <br />
-
-        <p>
-          <strong>
-            Member Since:
-          </strong>{" "}
-          {userData.createdAt
-            ?.toDate()
-            ?.toLocaleDateString() ||
-            "N/A"}
-        </p>
-      </div>
-
-      <div
-        style={{
-          border:
-            "1px solid #ccc",
-          borderRadius:
-            "12px",
-          padding: "20px",
-          marginBottom:
-            "20px"
-        }}
-      >
-        <h2>
-          Verification Status
-        </h2>
-
-        {auth.currentUser
-          ?.emailVerified ? (
-          <p
+      {notification && (
+        <div className="sd-alert sd-alert--info">
+          <p className="sd-text">
+            {notification}
+          </p>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={
+              dismissNotification
+            }
             style={{
-              color:
-                "green",
-              fontWeight:
-                "bold"
+              marginTop:
+                "var(--sd-space-sm)",
             }}
           >
-            ✅ Email Verified
+            Dismiss
+          </Button>
+        </div>
+      )}
+
+      <motion.div
+        className="sd-hero sd-hero--stadium sd-profile-hero"
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+      >
+        <div className="sd-hero__content">
+          <div className="sd-hero__logo-wrap">
+            <Logo
+              size="page"
+              glow
+            />
+          </div>
+          <div className="sd-athlete-header">
+            <div className="sd-avatar">
+            {displayUsername
+              .charAt(0)
+              .toUpperCase()}
+          </div>
+          <div>
+            <h1 className="sd-heading sd-heading--hero">
+              {displayUsername}
+            </h1>
+            <p className="sd-text sd-text--muted">
+              {city}
+              {city && state ? ", " : ""}
+              {state}
+            </p>
+            <div
+              className="sd-row"
+              style={{ marginTop: "var(--sd-space-sm)" }}
+            >
+              <Badge variant="gold">
+                {userData.ownerPlan || "Free Fan"}
+              </Badge>
+              {isBetaMode && (
+                <BetaTesterBadge />
+              )}
+              {userData.ownerStatus === "Approved" && (
+                <Badge variant="green">
+                  Approved Owner
+                </Badge>
+              )}
+            </div>
+          </div>
+        </div>
+        </div>
+      </motion.div>
+
+      <div className="sd-stadium-panel sd-stack sd-stack--lg">
+        <Card title="Achievements">
+          <div className="sd-achievement-grid">
+            {userData.ownerStatus === "Approved" && (
+              <span className="sd-achievement sd-achievement--premium">👑 League Owner</span>
+            )}
+            {leagueCount > 0 && (
+              <span className="sd-achievement sd-achievement--premium">
+                🏆 {leagueCount} League{leagueCount !== 1 ? "s" : ""}
+              </span>
+            )}
+            {auth.currentUser?.emailVerified && (
+              <span className="sd-achievement sd-achievement--premium">✅ Verified</span>
+            )}
+            <span className="sd-achievement sd-achievement--premium">🚧 More coming soon</span>
+          </div>
+        </Card>
+
+        <div className="sd-grid sd-grid--4 sd-profile-stats">
+          <StatCard
+            label="Leagues"
+            value={leagueCount}
+            icon="🏆"
+            delay={0.05}
+          />
+          <StatCard
+            label="Plan"
+            value={
+              userData.ownerPlan ||
+              "Free"
+            }
+            icon="📋"
+            delay={0.1}
+            to="/upgrade-plan"
+            actionLabel="Manage Plan →"
+          />
+          <StatCard
+            label="Max Leagues"
+            value={maxLeaguesDisplay}
+            icon="📊"
+            delay={0.15}
+          />
+          <StatCard
+            label="Max Members"
+            value={maxMembersDisplay}
+            icon="👥"
+            delay={0.2}
+          />
+        </div>
+
+        <Card
+          title="Account Information"
+          id="account-info"
+        >
+          <UsernameChangeSection
+            userData={userData}
+            pendingRequest={
+              pendingUsernameRequest
+            }
+            onRequestSubmitted={(
+              requestMessage
+            ) => {
+              setMessage(requestMessage);
+              loadUser();
+            }}
+          />
+
+          <div className="sd-field">
+            <label className="sd-label">City</label>
+            <input
+              className="sd-input"
+              value={city}
+              onChange={(e) =>
+                setCity(e.target.value)
+              }
+            />
+          </div>
+          <div className="sd-field">
+            <label className="sd-label">State</label>
+            <input
+              className="sd-input"
+              value={state}
+              onChange={(e) =>
+                setState(e.target.value)
+              }
+            />
+          </div>
+          <Button variant="primary" onClick={saveProfile}>
+            Save Changes
+          </Button>
+          <p className="sd-text sd-text--muted sd-text--sm">
+            Member Since:{" "}
+            {userData.createdAt
+              ?.toDate()
+              ?.toLocaleDateString() || "N/A"}
           </p>
-        ) : (
-          <>
+        </Card>
+
+        <Card title="Verification Status">
+          <p className="sd-text sd-text--sm sd-text--muted">
+            Account Email:{" "}
+            {auth.currentUser?.email}
+          </p>
+          {auth.currentUser?.emailVerified ? (
+            <Badge variant="green">✅ Email Verified</Badge>
+          ) : (
+            <>
+              <Badge variant="warning">❌ Email Not Verified</Badge>
+              <Button
+                variant="secondary"
+                onClick={resendVerification}
+                style={{ marginTop: "var(--sd-space-md)" }}
+              >
+                Resend Verification
+              </Button>
+            </>
+          )}
+        </Card>
+
+        <Card title="Owner Membership">
+          <SubscriptionManagementSection
+            userData={userData}
+            authUser={auth.currentUser}
+            leaguesUsed={leagueCount}
+            peakMembersUsed={
+              peakMemberCount
+            }
+            onSubscriptionUpdated={
+              loadUser
+            }
+          />
+          {userData.foundingOwner && (
             <p
+              className="sd-text sd-text--sm sd-text--muted"
               style={{
-                color: "red",
-                fontWeight:
-                  "bold"
+                marginTop:
+                  "var(--sd-space-md)",
               }}
             >
-              ❌ Email Not Verified
+              Founding Owner:{" "}
+              {getFoundingOwnerPriceLabel(
+                userData
+              ) || "Active"}
             </p>
+          )}
+        </Card>
 
-            <button
-              onClick={
-                resendVerification
-              }
-            >
-              Resend
-              Verification
-            </button>
-          </>
+        <Card title="Career Stats">
+          <Badge variant="navy">🚧 Coming Soon</Badge>
+          <div className="sd-achievement-grid" style={{ marginTop: "var(--sd-space-md)" }}>
+            <span className="sd-achievement">🏆 League Champion</span>
+            <span className="sd-achievement">🔥 Streak</span>
+            <span className="sd-achievement">⭐ Founder</span>
+            <span className="sd-achievement">👑 MVP Leader</span>
+          </div>
+          <div className="sd-row" style={{ marginTop: "var(--sd-space-md)" }}>
+            <Button variant="secondary" disabled>
+              Change Password (Coming Soon)
+            </Button>
+            <Button variant="danger" disabled>
+              Delete Account (Coming Soon)
+            </Button>
+          </div>
+        </Card>
+
+        {message && (
+          <div className="sd-alert sd-alert--info">
+            {message}
+          </div>
         )}
       </div>
-
-      <div
-        style={{
-          border:
-            "1px solid #ccc",
-          borderRadius:
-            "12px",
-          padding: "20px",
-          marginBottom:
-            "20px"
-        }}
-      >
-        <h2>
-          League Owner Status
-        </h2>
-
-        <p>
-          <strong>
-            Status:
-          </strong>{" "}
-          {userData.ownerStatus ||
-            "None"}
-        </p>
-
-        <p>
-          <strong>
-            Plan:
-          </strong>{" "}
-          {userData.ownerPlan ||
-            "None"}
-        </p>
-
-        <p>
-          <strong>
-            Max Leagues:
-          </strong>{" "}
-          {maxLeaguesDisplay}
-        </p>
-
-        <p>
-          <strong>
-            Max Members Per League:
-          </strong>{" "}
-          {maxMembersDisplay}
-        </p>
-
-        <p>
-          <strong>
-            Leagues Created:
-          </strong>{" "}
-          {leagueCount}
-        </p>
-      </div>
-
-      <div
-        style={{
-          border:
-            "1px solid #ccc",
-          borderRadius:
-            "12px",
-          padding: "20px"
-        }}
-      >
-        <h2>
-          Career Stats
-        </h2>
-
-        <p>
-          🚧 Coming Soon
-        </p>
-
-        <p>
-          Championships
-        </p>
-
-        <p>
-          Lifetime Points
-        </p>
-
-        <p>
-          Top 10 Finishes
-        </p>
-
-        <p>
-          Achievement Badges
-        </p>
-
-        <hr />
-
-        <button disabled>
-          Change Password
-          (Coming Soon)
-        </button>
-
-        <br />
-        <br />
-
-        <button disabled>
-          Delete Account
-          (Coming Soon)
-        </button>
-      </div>
-
-      <br />
-
-      <h3>
-        {message}
-      </h3>
-    </div>
+    </AppShell>
   );
 }

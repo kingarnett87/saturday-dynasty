@@ -2,6 +2,7 @@ import {
   useEffect,
   useState
 } from "react";
+import { motion } from "framer-motion";
 
 import {
   collection,
@@ -13,34 +14,29 @@ import {
 
 import { db } from "../firebase";
 import {
+  resolveActivityDisplayLine,
+} from "../utils/usernameResolver";
+import {
   formatRelativeTime
 } from "../utils/formatters";
 
-function formatActivityLine(item) {
-  if (
-    item.type ===
-      "week_processed" ||
-    item.type ===
-      "weekly_mvp" ||
-    !item.username
-  ) {
-    return item.message;
-  }
-
-  const action =
-    item.message.charAt(0)
-      .toLowerCase() +
-    item.message.slice(1);
-
-  return `${item.username} ${action}`;
+function getActivityIcon(type) {
+  if (type === "weekly_mvp") return "🏆";
+  if (type === "rank_change") return "📈";
+  if (type === "week_processed") return "✅";
+  if (type === "announcement") return "📢";
+  return "🏈";
 }
 
 export default function LeagueActivityFeed({
   leagueId
 }) {
-  const [activities,
-    setActivities] =
+  const [activities, setActivities] =
     useState([]);
+  const [
+    displayLines,
+    setDisplayLines,
+  ] = useState({});
 
   useEffect(() => {
     const q = query(
@@ -50,95 +46,99 @@ export default function LeagueActivityFeed({
         leagueId,
         "activity"
       ),
-      orderBy(
-        "createdAt",
-        "desc"
-      ),
+      orderBy("createdAt", "desc"),
       limit(10)
     );
 
-    const unsubscribe =
-      onSnapshot(
-        q,
-        (snapshot) => {
-          setActivities(
-            snapshot.docs.map(
-              (doc) => ({
-                id: doc.id,
-                ...doc.data(),
-              })
-            )
-          );
-        },
-        (error) => {
-          console.error(error);
-        }
-      );
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        setActivities(
+          snapshot.docs.map((doc) => ({
+            id: doc.id,
+            ...doc.data(),
+          }))
+        );
+      },
+      (error) => {
+        console.error(error);
+      }
+    );
 
-    return () =>
-      unsubscribe();
+    return () => unsubscribe();
   }, [leagueId]);
 
+  useEffect(() => {
+    if (
+      activities.length === 0
+    ) {
+      setDisplayLines({});
+      return;
+    }
+
+    let cancelled = false;
+
+    const resolveLines = async () => {
+      const lines = {};
+
+      await Promise.all(
+        activities.map(
+          async (item) => {
+            lines[item.id] =
+              await resolveActivityDisplayLine(
+                item
+              );
+          }
+        )
+      );
+
+      if (!cancelled) {
+        setDisplayLines(lines);
+      }
+    };
+
+    resolveLines();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activities]);
+
   return (
-    <div
-      style={{
-        border: "1px solid #ccc",
-        borderRadius: "12px",
-        padding: "20px",
-        marginTop: "20px",
-      }}
-    >
-      <h2>
+    <div className="sd-card">
+      <h2 className="sd-heading sd-heading--md">
         League Activity
       </h2>
 
-      {activities.length ===
-        0 && (
-        <p>
-          No league activity
-          yet.
+      {activities.length === 0 && (
+        <p className="sd-text sd-text--muted">
+          No league activity yet.
         </p>
       )}
 
-      {activities.map(
-        (item) => (
-          <div
+      <div className="sd-feed">
+        {activities.map((item, index) => (
+          <motion.div
             key={item.id}
-            style={{
-              borderBottom:
-                "1px solid #eee",
-              marginBottom:
-                "15px",
-              paddingBottom:
-                "10px",
-              textAlign: "left",
+            className="sd-feed-item"
+            initial={{ opacity: 0, x: -8 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{
+              duration: 0.3,
+              delay: index * 0.05,
             }}
           >
-            <p
-              style={{
-                margin: "0 0 4px",
-              }}
-            >
-              {formatActivityLine(
-                item
-              )}
+            <p className="sd-feed-item__text">
+              {getActivityIcon(item.type)}{" "}
+              {displayLines[item.id] ||
+                "Loading activity..."}
             </p>
-
-            <p
-              style={{
-                margin: 0,
-                fontSize:
-                  "0.85rem",
-                color: "#666",
-              }}
-            >
-              {formatRelativeTime(
-                item.createdAt
-              )}
+            <p className="sd-feed-item__time">
+              {formatRelativeTime(item.createdAt)}
             </p>
-          </div>
-        )
-      )}
+          </motion.div>
+        ))}
+      </div>
     </div>
   );
 }

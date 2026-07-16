@@ -22,8 +22,81 @@ import {
   addLeagueActivity,
 } from "./leagueActivity";
 import { writeSystemSettings } from "./systemSettingsWrite";
+import {
+  canonicalTeamName,
+  teamNamesMatch,
+} from "./teamNameMatching";
+import {
+  isLeagueActive,
+} from "./leagueNameUniqueness";
+import {
+  selectWeeklyMVPs,
+  formatWeeklyMvpActivityMessage,
+  normalizeWeeklyMvpRecord,
+  isUserWeeklyMvpWinner,
+} from "./weeklyMvp";
+import {
+  resolveUsername,
+} from "./usernameResolver";
+import {
+  getCurrentSeason,
+} from "./season";
+import {
+  getArmyNavyWeek,
+  isArmyNavyWeek,
+} from "./seasonConfig";
+import {
+  fetchAllCollectionDocsFromServer,
+  fetchWeekTeamScoresFromServer,
+  fetchWeeklyScoresForWeekFromServer,
+  deleteDocRefsInBatches,
+} from "./firestoreServer";
+import {
+  sortMembersWithArmyNavyTiebreaker,
+} from "./armyNavyTiebreaker";
 
-export const CURRENT_SEASON = 2025;
+export { CURRENT_SEASON } from "./season";
+
+function logFirestoreWrite(
+  collectionName,
+  documentPath,
+  data
+) {
+  console.log(
+    "Writing to collection:",
+    collectionName
+  );
+  console.log(
+    "Document path:",
+    documentPath
+  );
+  console.log("Data:", data);
+}
+
+function recordOptionalWriteFailure(
+  warnings,
+  description,
+  collectionName,
+  documentPath,
+  error
+) {
+  const warning = {
+    description,
+    collection: collectionName,
+    documentPath,
+    code: error?.code ?? null,
+    message:
+      error?.message ?? String(error),
+  };
+
+  console.warn(
+    `${description} failed (non-critical):`,
+    warning,
+    error
+  );
+
+  warnings.push(warning);
+}
 
 async function updateSystemTracking(
   fields,
@@ -44,21 +117,93 @@ function getMemberTeamPicks(
     memberData.accTeam,
     memberData.big12Team,
     memberData.g5Team,
-  ].filter(
-    (team) =>
-      Boolean(
-        team &&
-          String(team).trim()
-      )
+  ]
+    .map((team) =>
+      team
+        ? String(team).trim()
+        : ""
+    )
+    .filter(Boolean);
+}
+
+function dedupeScoresByTeamWeek(
+  scores
+) {
+  const deduped = new Map();
+
+  for (const score of scores) {
+    const teamKey =
+      canonicalTeamName(
+        score.team
+      );
+
+    if (!teamKey) {
+      continue;
+    }
+
+    const key = `${teamKey}|${Number(
+      score.week
+    )}`;
+    const existing =
+      deduped.get(key);
+
+    if (
+      !existing ||
+      (Number(score.points) || 0) >
+        (Number(existing.points) || 0)
+    ) {
+      deduped.set(key, score);
+    }
+  }
+
+  return Array.from(
+    deduped.values()
   );
 }
 
-function buildRankMap(members) {
-  const sorted = [...members].sort(
-    (a, b) =>
-      (b.totalPoints || 0) -
-      (a.totalPoints || 0)
+function filterScoresThroughWeek(
+  scores,
+  processedWeek
+) {
+  return scores.filter(
+    (score) =>
+      Number(score.week) <=
+      Number(processedWeek)
   );
+}
+
+function findMatchingScores(
+  memberTeams,
+  scores
+) {
+  return dedupeScoresByTeamWeek(
+    scores.filter((score) =>
+      memberTeams.some((pick) =>
+        teamNamesMatch(
+          pick,
+          score.team
+        )
+      )
+    )
+  );
+}
+
+function buildRankMap(
+  members,
+  armyNavyResult = null
+) {
+  const sorted =
+    sortMembersWithArmyNavyTiebreaker(
+      members.map((member) => ({
+        ...member,
+        weeklyMvpCount:
+          member.weeklyMvpCount ??
+          member.memberData
+            ?.weeklyMvpCount ??
+          0,
+      })),
+      armyNavyResult
+    );
 
   const ranks = new Map();
 
@@ -127,67 +272,157 @@ function buildRankTracking(
   };
 }
 
-function selectWeeklyMVP(
-  members,
-  processedWeek
+async function countMemberMvpWinsFromDocs(
+  leagueId,
+  memberId
 ) {
-  if (!processedWeek) {
-    return null;
+  const mvpSnapshot =
+    await getDocs(
+      collection(
+        db,
+        "leagues",
+        leagueId,
+        "weeklyMVPs"
+      )
+    );
+
+  let count = 0;
+
+  for (const mvpDoc of mvpSnapshot.docs) {
+    const record =
+      normalizeWeeklyMvpRecord(
+        mvpDoc.data()
+      );
+
+    if (
+      isUserWeeklyMvpWinner(
+        record,
+        memberId
+      )
+    ) {
+      count += 1;
+    }
   }
 
-  let mvp = null;
+  return count;
+}
 
-  for (const member of members) {
-    const weekPoints =
-      member.weekPoints || 0;
+async function syncMemberWeeklyMvpCount(
+  leagueId,
+  memberId
+) {
+  const count =
+    await countMemberMvpWinsFromDocs(
+      leagueId,
+      memberId
+    );
 
-    if (!mvp) {
-      mvp = {
-        ...member,
-        weekPoints,
-      };
-      continue;
-    }
+  const memberRef = doc(
+    db,
+    "leagues",
+    leagueId,
+    "members",
+    memberId
+  );
 
-    if (
-      weekPoints > mvp.weekPoints
-    ) {
-      mvp = {
-        ...member,
-        weekPoints,
-      };
-      continue;
-    }
+  const memberSnap =
+    await getDoc(memberRef);
 
-    if (
-      weekPoints ===
-        mvp.weekPoints &&
-      weekPoints > 0
-    ) {
-      if (
-        member.totalPoints >
-        mvp.totalPoints
-      ) {
-        mvp = {
-          ...member,
-          weekPoints,
-        };
+  if (!memberSnap.exists()) {
+    console.warn(
+      "[MEMBER MVP COUNT] member doc missing",
+      {
+        leagueId,
+        memberId,
       }
+    );
+    return 0;
+  }
+
+  await updateDoc(
+    memberRef,
+    {
+      weeklyMvpCount: count,
     }
-  }
+  );
 
-  if (!mvp || mvp.weekPoints <= 0) {
-    return null;
-  }
+  const verifiedSnap =
+    await getDoc(memberRef);
+  const verifiedCount =
+    verifiedSnap.data()
+      ?.weeklyMvpCount ?? 0;
 
-  return mvp;
+  console.log(
+    "[MEMBER MVP COUNT]",
+    verifiedCount
+  );
+
+  return verifiedCount;
 }
 
 async function storeWeeklyMVP(
   leagueId,
   processedWeek,
-  mvp
+  mvpResult
 ) {
+  const mvpDocumentPath = `leagues/${leagueId}/weeklyMVPs/${processedWeek}`;
+  const mvpPayload = {
+    week: Number(processedWeek),
+    winners: mvpResult.winners,
+    points: mvpResult.points,
+    createdAt:
+      serverTimestamp(),
+  };
+
+  const resolvedWinners =
+    await Promise.all(
+      mvpResult.winners.map(
+        async (winner) => ({
+          ...winner,
+          username:
+            await resolveUsername(
+              winner.memberId,
+              winner.username
+            ),
+        })
+      )
+    );
+
+  mvpPayload.winners =
+    resolvedWinners.map(
+      (winner) => ({
+        uid: winner.memberId,
+        memberId:
+          winner.memberId,
+        username:
+          winner.username,
+        points:
+          winner.points,
+      })
+    );
+
+  if (
+    resolvedWinners.length === 1
+  ) {
+    mvpPayload.memberId =
+      resolvedWinners[0].memberId;
+    mvpPayload.uid =
+      resolvedWinners[0].memberId;
+    mvpPayload.username =
+      resolvedWinners[0].username;
+  }
+
+  console.log(
+    "[Writing MVP]",
+    mvpPayload
+  );
+
+  logFirestoreWrite(
+    "leagues/weeklyMVPs",
+    mvpDocumentPath,
+    mvpPayload
+  );
+
   await setDoc(
     doc(
       db,
@@ -196,21 +431,30 @@ async function storeWeeklyMVP(
       "weeklyMVPs",
       String(processedWeek)
     ),
-    {
-      week: Number(processedWeek),
-      memberId: mvp.id,
-      username: mvp.username,
-      points: mvp.weekPoints,
-      createdAt:
-        serverTimestamp(),
-    }
+    mvpPayload
   );
+
+  console.log(
+    "[MVP] Write Success"
+  );
+
+  const winnerNames = resolvedWinners
+    .map((winner) => winner.username)
+    .filter(Boolean)
+    .join(", ");
 
   await addLeagueActivity(
     leagueId,
     "weekly_mvp",
-    mvp.username,
-    `${mvp.username} was named Week ${processedWeek} MVP with ${mvp.weekPoints} points.`
+    winnerNames,
+    formatWeeklyMvpActivityMessage(
+      processedWeek,
+      resolvedWinners,
+      mvpResult.points
+    ),
+    resolvedWinners.length === 1
+      ? resolvedWinners[0].memberId
+      : null
   );
 }
 
@@ -270,6 +514,7 @@ async function updateLeagueRecords(
     ) {
       nextRecords.highestWeeklyScore =
         {
+          uid: bestWeeklyScorer.id,
           username:
             bestWeeklyScorer.username,
           points:
@@ -315,6 +560,7 @@ async function updateLeagueRecords(
     ) {
       nextRecords.mostTotalPoints =
         {
+          uid: topTotalScorer.id,
           username:
             topTotalScorer.username,
           points:
@@ -342,6 +588,7 @@ async function updateLeagueRecords(
           weeks > best.weeks
         ) {
           return {
+            uid: member.id,
             username:
               member.username,
             weeks,
@@ -389,6 +636,7 @@ async function updateLeagueRecords(
           largestJump.positions)
     ) {
       largestJump = {
+        uid: member.id,
         username:
           member.username,
         positions: jump,
@@ -412,6 +660,7 @@ async function updateLeagueRecords(
           count > best.count
         ) {
           return {
+            uid: member.id,
             username:
               member.username,
             count,
@@ -444,6 +693,12 @@ async function updateLeagueRecords(
       null;
   }
 
+  logFirestoreWrite(
+    "leagues/records",
+    `leagues/${leagueId}/records/${LEAGUE_RECORDS_DOC_ID}`,
+    nextRecords
+  );
+
   await setDoc(
     recordsRef,
     nextRecords,
@@ -452,11 +707,15 @@ async function updateLeagueRecords(
 }
 
 export function buildTeamScorePayload(
-  result
+  result,
+  weekNumber = null
 ) {
   return {
     team: result.team,
-    week: result.week,
+    week:
+      weekNumber != null
+        ? Number(weekNumber)
+        : Number(result.week),
     points: result.points,
     breakdown:
       result.breakdown ?? null,
@@ -471,7 +730,8 @@ export function buildTeamScorePayload(
 }
 
 export async function importWeekResultsForWeek(
-  weekNumber
+  weekNumber,
+  mode = "beta"
 ) {
   if (!auth.currentUser) {
     throw new Error(
@@ -493,65 +753,60 @@ export async function importWeekResultsForWeek(
     "importWeekResults"
   );
 
+  const season =
+    getCurrentSeason(mode);
+
+  console.log(
+    "[IMPORT WEEK]",
+    {
+      season,
+      week: weekNumber,
+      mode,
+      armyNavyWeek:
+        getArmyNavyWeek(mode),
+    }
+  );
+
   const response = await importWeek({
-    year: CURRENT_SEASON,
+    year: season,
     week: weekNumber,
   });
 
   const { data } = response;
 
-  const weekScoresSnapshot =
-    await getDocs(
-      query(
-        collection(
-          db,
-          "teamScores"
-        ),
-        where(
-          "week",
-          "==",
-          weekNumber
-        )
-      )
+  const existingWeekDocs =
+    await fetchWeekTeamScoresFromServer(
+      weekNumber
     );
 
-  const existingByTeam =
-    new Map();
-
-  for (const scoreDoc of weekScoresSnapshot.docs) {
-    existingByTeam.set(
-      scoreDoc.data().team,
-      scoreDoc.ref
-    );
-  }
+  await deleteDocRefsInBatches(
+    existingWeekDocs.map(
+      (scoreDoc) => scoreDoc.ref
+    )
+  );
 
   let imported = 0;
 
   for (const result of data.results ?? []) {
-    const existingRef =
-      existingByTeam.get(
-        result.team
+    const teamScorePayload =
+      buildTeamScorePayload(
+        result,
+        weekNumber
       );
 
-    if (existingRef) {
-      await setDoc(
-        existingRef,
-        buildTeamScorePayload(
-          result
-        ),
-        { merge: true }
-      );
-    } else {
-      await addDoc(
-        collection(
-          db,
-          "teamScores"
-        ),
-        buildTeamScorePayload(
-          result
-        )
-      );
-    }
+    logFirestoreWrite(
+      "teamScores",
+      "teamScores/{autoId}",
+      teamScorePayload
+    );
+
+    await addDoc(
+      collection(
+        db,
+        "teamScores"
+      ),
+      teamScorePayload
+    );
 
     imported += 1;
   }
@@ -559,7 +814,8 @@ export async function importWeekResultsForWeek(
   if (
     imported === 0 &&
     (data.results ?? []).length ===
-      0
+      0 &&
+    !data.armyNavyResult
   ) {
     throw new Error(
       `No scores imported for Week ${weekNumber}.`
@@ -585,23 +841,55 @@ export async function importWeekResultsForWeek(
     }
   );
 
-  await updateSystemTracking(
-    {
+  try {
+    const trackingPatch = {
       lastImportWeek: weekNumber,
-    },
-    "IMPORT WEEK"
-  );
+    };
+
+    if (data.armyNavyResult) {
+      trackingPatch.armyNavyResult = {
+        ...data.armyNavyResult,
+        year: season,
+        week: weekNumber,
+        importedAt:
+          new Date().toISOString(),
+      };
+    }
+
+    await updateSystemTracking(
+      trackingPatch,
+      "IMPORT WEEK"
+    );
+  } catch (trackingError) {
+    console.warn(
+      "[importWeekResultsForWeek] lastImportWeek tracking failed (non-critical)",
+      {
+        code: trackingError?.code,
+        message:
+          trackingError?.message,
+        weekNumber,
+      }
+    );
+  }
 
   return {
     imported,
     skipped:
       data.skipped?.length ?? 0,
+    armyNavyResult:
+      data.armyNavyResult ?? null,
+    isArmyNavyWeek:
+      isArmyNavyWeek(
+        weekNumber,
+        mode
+      ),
   };
 }
 
 export async function processLeagueScores({
   processedWeek,
   activityMessage,
+  mode = "beta",
 }) {
   if (!auth.currentUser) {
     throw new Error(
@@ -617,27 +905,55 @@ export async function processLeagueScores({
     "[processLeagueScores] starting",
     {
       processedWeek,
+      mode,
+      armyNavyWeek:
+        getArmyNavyWeek(mode),
       adminEmail:
         auth.currentUser.email,
       uid: auth.currentUser.uid,
     }
   );
 
+  let armyNavyResult = null;
+
+  try {
+    const systemSnapshot =
+      await getDoc(
+        doc(
+          db,
+          "settings",
+          "system"
+        )
+      );
+
+    armyNavyResult =
+      systemSnapshot.exists()
+        ? systemSnapshot.data()
+            ?.armyNavyResult ??
+          null
+        : null;
+  } catch (error) {
+    console.warn(
+      "[processLeagueScores] armyNavyResult lookup failed",
+      error
+    );
+  }
+
   const leaguesSnapshot =
     await getDocs(
       collection(db, "leagues")
     );
 
-  const scoreSnapshot =
-    await getDocs(
-      collection(db, "teamScores")
+  const scoreDocs =
+    await fetchAllCollectionDocsFromServer(
+      "teamScores"
     );
 
-  const scores =
-    scoreSnapshot.docs.map(
-      (scoreDoc) =>
-        scoreDoc.data()
-    );
+  const scores = dedupeScoresByTeamWeek(
+    scoreDocs.map(
+      (scoreDoc) => scoreDoc.data()
+    )
+  );
 
   const processedWeekScores =
     scores.filter(
@@ -664,38 +980,47 @@ export async function processLeagueScores({
     }
   );
 
-  const weeklyScoresSnapshot =
-    await getDocs(
-      collection(
-        db,
-        "weeklyScores"
-      )
+  const weeklyScoreDocs =
+    await fetchWeeklyScoresForWeekFromServer(
+      processedWeek
     );
 
   console.log(
-    "[processLeagueScores] clearing weeklyScores",
+    "[processLeagueScores] clearing weeklyScores for processed week",
     {
+      processedWeek,
       existingCount:
-        weeklyScoresSnapshot.size,
+        weeklyScoreDocs.length,
     }
   );
 
-  for (const weeklyScoreDoc of weeklyScoresSnapshot.docs) {
-    await deleteDoc(
-      weeklyScoreDoc.ref
-    );
-  }
+  await deleteDocRefsInBatches(
+    weeklyScoreDocs.map(
+      (weeklyScoreDoc) =>
+        weeklyScoreDoc.ref
+    )
+  );
 
   let processedMembers = 0;
   let weeklyScoresCreated = 0;
+  let membersUpdated = 0;
   let membersWithMatches = 0;
   let membersWithoutPicks = 0;
+  const warnings = [];
 
   const weekMessage =
     activityMessage ||
     `Week ${processedWeek} scores processed`;
 
   for (const league of leaguesSnapshot.docs) {
+    if (
+      !isLeagueActive(
+        league.data()
+      )
+    ) {
+      continue;
+    }
+
     const leagueId = league.id;
     const leagueName =
       league.data().leagueName ||
@@ -735,8 +1060,14 @@ export async function processLeagueScores({
           totalPoints:
             memberDoc.data()
               .totalPoints || 0,
+          weeklyMvpCount:
+            memberDoc.data()
+              .weeklyMvpCount || 0,
+          memberData:
+            memberDoc.data(),
         })
-      )
+      ),
+      armyNavyResult
     );
 
     const updatedMembers = [];
@@ -753,105 +1084,166 @@ export async function processLeagueScores({
           memberData
         );
 
-      const username =
-        memberData.username ||
-        memberData.email ||
+      const memberUid =
         member.id;
+
+      const username =
+        await resolveUsername(
+          memberUid,
+          memberData.username
+        );
 
       if (
         memberTeams.length === 0
       ) {
         membersWithoutPicks += 1;
         console.warn(
-          "[processLeagueScores] member has no picks",
+          "[processLeagueScores] pipeline stopped — no member picks",
           {
             leagueId,
-            leagueName,
-            memberId: member.id,
-            username,
+            memberUid,
+            memberPicks: memberTeams,
+            rawPickFields: {
+              secTeam:
+                memberData.secTeam ??
+                null,
+              bigTenTeam:
+                memberData.bigTenTeam ??
+                null,
+              accTeam:
+                memberData.accTeam ??
+                null,
+              big12Team:
+                memberData.big12Team ??
+                null,
+              g5Team:
+                memberData.g5Team ??
+                null,
+            },
           }
         );
       }
 
-      const matchDetails = [];
-
-      for (const score of scores) {
-        if (
-          memberTeams.includes(
-            score.team
+      const matchingScores =
+        findMatchingScores(
+          memberTeams,
+          filterScoresThroughWeek(
+            scores,
+            processedWeek
           )
-        ) {
-          const points =
-            Number(
+        );
+
+      const matchingWeekScores =
+        findMatchingScores(
+          memberTeams,
+          processedWeekScores
+        );
+
+      weekPoints =
+        matchingWeekScores.reduce(
+          (sum, score) =>
+            sum +
+            (Number(
               score.points
-            ) || 0;
+            ) || 0),
+          0
+        );
 
-          const countsForWeek =
-            Number(
-              score.week
-            ) ===
-            Number(
-              processedWeek
-            );
+      const matchDetails = [];
+      const weeklyScoresWriteResults =
+        [];
 
-          matchDetails.push({
-            team: score.team,
-            week: score.week,
-            points,
-            countsForWeek,
-          });
+      for (const score of matchingScores) {
+        const points =
+          Number(
+            score.points
+          ) || 0;
 
-          totalPoints += points;
+        totalPoints += points;
 
-          if (countsForWeek) {
-            weekPoints += points;
-          }
+        matchDetails.push({
+          team: score.team,
+          canonicalTeam:
+            canonicalTeamName(
+              score.team
+            ),
+          week: score.week,
+          points,
+        });
+      }
 
-          try {
+      for (const score of matchingWeekScores) {
+        const weeklyScorePayload = {
+          userId: memberUid,
+          leagueId,
+          leagueName,
+          week: Number(processedWeek),
+          team: score.team,
+          points: score.points,
+          opponent:
+            score.opponent ??
+            null,
+          teamScore:
+            score.teamScore ??
+            null,
+          opponentScore:
+            score.opponentScore ??
+            null,
+          breakdown:
+            score.breakdown ??
+            null,
+        };
+
+        try {
+          logFirestoreWrite(
+            "weeklyScores",
+            "weeklyScores/{autoId}",
+            weeklyScorePayload
+          );
+
+          const weeklyScoreRef =
             await addDoc(
               collection(
                 db,
                 "weeklyScores"
               ),
-              {
-                userId: member.id,
-                leagueId,
-                leagueName,
-                week: score.week,
-                team: score.team,
-                points: score.points,
-                opponent:
-                  score.opponent ??
-                  null,
-                teamScore:
-                  score.teamScore ??
-                  null,
-                opponentScore:
-                  score.opponentScore ??
-                  null,
-                breakdown:
-                  score.breakdown ??
-                  null,
-              }
+              weeklyScorePayload
             );
 
-            weeklyScoresCreated += 1;
-          } catch (weeklyScoreError) {
-            console.error(
-              "[processLeagueScores] weeklyScore create failed",
-              {
-                code: weeklyScoreError?.code,
-                message:
-                  weeklyScoreError?.message,
-                leagueId,
-                memberId:
-                  member.id,
-                team: score.team,
-                week: score.week,
-              }
-            );
-            throw weeklyScoreError;
-          }
+          weeklyScoresCreated += 1;
+
+          weeklyScoresWriteResults.push({
+            status: "success",
+            documentId:
+              weeklyScoreRef.id,
+            team: score.team,
+            week: processedWeek,
+            points: score.points,
+          });
+        } catch (weeklyScoreError) {
+          const failure = {
+            status: "failed",
+            code: weeklyScoreError?.code,
+            message:
+              weeklyScoreError?.message,
+            team: score.team,
+            week: processedWeek,
+          };
+
+          weeklyScoresWriteResults.push(
+            failure
+          );
+
+          console.error(
+            "[processLeagueScores] pipeline stopped — weeklyScores write failed",
+            {
+              leagueId,
+              memberUid,
+              weeklyScoresWriteResult:
+                failure,
+            }
+          );
+          throw weeklyScoreError;
         }
       }
 
@@ -859,28 +1251,58 @@ export async function processLeagueScores({
         matchDetails.length > 0
       ) {
         membersWithMatches += 1;
+      } else if (
+        memberTeams.length > 0
+      ) {
+        console.warn(
+          "[processLeagueScores] pipeline stopped — no matching teamScores for picks",
+          {
+            leagueId,
+            memberUid,
+            memberPicks: memberTeams,
+            canonicalPicks:
+              memberTeams.map(
+                canonicalTeamName
+              ),
+            processedWeekTeams:
+              processedWeekScores.map(
+                (score) => ({
+                  team: score.team,
+                  canonicalTeam:
+                    canonicalTeamName(
+                      score.team
+                    ),
+                  points:
+                    score.points,
+                })
+              ),
+          }
+        );
       }
 
       console.log(
-        "[processLeagueScores] member scoring",
+        "[processLeagueScores] member pipeline",
         {
           leagueId,
-          leagueName,
-          memberId: member.id,
-          username,
-          picks: memberTeams,
-          matchesFound:
-            matchDetails.length,
-          matchDetails,
-          weekPoints,
-          totalPoints,
+          memberUid,
+          memberPicks: memberTeams,
+          matchingTeamScoresFound:
+            matchDetails,
+          weekPointsCalculated:
+            weekPoints,
+          weeklyScoresWriteResults,
+          totalPointsCalculated:
+            totalPoints,
         }
       );
 
       updatedMembers.push({
-        id: member.id,
+        id: memberUid,
         totalPoints,
         weekPoints,
+        weeklyMvpCount:
+          memberData.weeklyMvpCount ||
+          0,
         memberData,
         username,
       });
@@ -889,7 +1311,8 @@ export async function processLeagueScores({
     }
 
     const newRanks = buildRankMap(
-      updatedMembers
+      updatedMembers,
+      armyNavyResult
     );
 
     for (const member of updatedMembers) {
@@ -908,7 +1331,28 @@ export async function processLeagueScores({
           ? 1
           : 0);
 
+      const memberUpdatePayload = {
+        totalPoints:
+          member.totalPoints,
+        weekPoints:
+          member.weekPoints,
+        currentRank:
+          rankTracking.currentRank,
+        previousRank:
+          rankTracking.previousRank,
+        rankMovement:
+          rankTracking.rankMovement,
+        weeksInFirst,
+      };
+      const memberDocumentPath = `leagues/${leagueId}/members/${member.id}`;
+
       try {
+        logFirestoreWrite(
+          "leagues/members",
+          memberDocumentPath,
+          memberUpdatePayload
+        );
+
         await updateDoc(
           doc(
             db,
@@ -917,47 +1361,47 @@ export async function processLeagueScores({
             "members",
             member.id
           ),
-          {
-            totalPoints:
-              member.totalPoints,
-            currentRank:
-              rankTracking.currentRank,
-            previousRank:
-              rankTracking.previousRank,
-            rankMovement:
-              rankTracking.rankMovement,
-            weeksInFirst,
-          }
+          memberUpdatePayload
         );
 
         console.log(
-          "[processLeagueScores] member updated",
+          "[processLeagueScores] member totalPoints update result",
           {
             leagueId,
-            memberId: member.id,
-            username:
-              member.username,
-            totalPoints:
-              member.totalPoints,
-            weekPoints:
-              member.weekPoints,
-            currentRank:
-              rankTracking.currentRank,
+            memberUid: member.id,
+            status: "success",
+            totalPointsUpdateResult: {
+              totalPoints:
+                member.totalPoints,
+              weekPoints:
+                member.weekPoints,
+              currentRank:
+                rankTracking.currentRank,
+              previousRank:
+                rankTracking.previousRank,
+              rankMovement:
+                rankTracking.rankMovement,
+            },
           }
         );
+
+        membersUpdated += 1;
       } catch (memberUpdateError) {
         console.error(
-          "[processLeagueScores] member update failed",
+          "[processLeagueScores] pipeline stopped — member totalPoints update failed",
           {
-            code: memberUpdateError?.code,
-            message:
-              memberUpdateError?.message,
             leagueId,
-            memberId: member.id,
-            username:
-              member.username,
-            totalPoints:
-              member.totalPoints,
+            memberUid: member.id,
+            status: "failed",
+            totalPointsUpdateResult: {
+              code: memberUpdateError?.code,
+              message:
+                memberUpdateError?.message,
+              attemptedTotalPoints:
+                member.totalPoints,
+              weekPoints:
+                member.weekPoints,
+            },
           }
         );
         throw memberUpdateError;
@@ -991,60 +1435,146 @@ export async function processLeagueScores({
           member.username,
           `Moved to ${formatRankPlace(
             newRank
-          )}`
+          )}`,
+          member.id
         );
       }
     }
 
-    const weeklyMVP =
-      selectWeeklyMVP(
+    const memberWeekTotals =
+      Object.fromEntries(
+        updatedMembers.map(
+          (member) => [
+            member.id,
+            member.weekPoints || 0,
+          ]
+        )
+      );
+
+    console.log(
+      "[MVP] League",
+      leagueId
+    );
+    console.log(
+      "[MVP] Week",
+      processedWeek
+    );
+    console.log(
+      "[MVP] Member Weekly Totals",
+      memberWeekTotals
+    );
+
+    const weeklyMVPResult =
+      selectWeeklyMVPs(
         updatedMembers,
         processedWeek
       );
 
-    if (weeklyMVP) {
-      await storeWeeklyMVP(
-        leagueId,
-        processedWeek,
-        weeklyMVP
-      );
-
-      const mvpMember =
-        updatedMembers.find(
-          (member) =>
-            member.id ===
-            weeklyMVP.id
-        );
-
-      const nextMvpCount =
-        (mvpMember?.weeklyMvpCount ||
-          0) + 1;
-
-      await updateDoc(
-        doc(
-          db,
-          "leagues",
-          leagueId,
-          "members",
-          weeklyMVP.id
-        ),
+    if (!weeklyMVPResult) {
+      console.log(
+        "[MVP] No winner selected",
         {
-          weeklyMvpCount:
-            nextMvpCount,
+          leagueId,
+          processedWeek,
+          memberWeekTotals,
         }
       );
+    }
 
-      if (mvpMember) {
-        mvpMember.weeklyMvpCount =
-          nextMvpCount;
+    if (weeklyMVPResult) {
+      for (const winner of weeklyMVPResult.winners) {
+        console.log(
+          "[MVP Winner]",
+          winner
+        );
+      }
+
+      try {
+        await storeWeeklyMVP(
+          leagueId,
+          processedWeek,
+          weeklyMVPResult
+        );
+
+        const weeklyMVPDocs =
+          (
+            await getDocs(
+              collection(
+                db,
+                "leagues",
+                leagueId,
+                "weeklyMVPs"
+              )
+            )
+          ).docs.map(
+            (mvpDoc) => ({
+              id: mvpDoc.id,
+              ...mvpDoc.data(),
+            })
+          );
+
+        console.log(
+          "[MVP DOCS]",
+          weeklyMVPDocs
+        );
+
+        for (const winner of weeklyMVPResult.winners) {
+          const syncedCount =
+            await syncMemberWeeklyMvpCount(
+              leagueId,
+              winner.memberId
+            );
+
+          const mvpMember =
+            updatedMembers.find(
+              (member) =>
+                member.id ===
+                winner.memberId
+            );
+
+          if (mvpMember) {
+            mvpMember.weeklyMvpCount =
+              syncedCount;
+          }
+        }
+      } catch (mvpError) {
+        console.error(
+          "[MVP] Write or sync failed",
+          {
+            leagueId,
+            processedWeek,
+            code: mvpError?.code,
+            message:
+              mvpError?.message,
+          },
+          mvpError
+        );
+
+        recordOptionalWriteFailure(
+          warnings,
+          "Weekly MVP tracking",
+          "leagues/weeklyMVPs",
+          `leagues/${leagueId}/weeklyMVPs/${processedWeek}`,
+          mvpError
+        );
       }
     }
 
-    await updateLeagueRecords(
-      leagueId,
-      processedWeek,
-      updatedMembers
-    );
+    try {
+      await updateLeagueRecords(
+        leagueId,
+        processedWeek,
+        updatedMembers
+      );
+    } catch (recordsError) {
+      recordOptionalWriteFailure(
+        warnings,
+        "League records update",
+        "leagues/records",
+        `leagues/${leagueId}/records/${LEAGUE_RECORDS_DOC_ID}`,
+        recordsError
+      );
+    }
 
     await addLeagueActivity(
       leagueId,
@@ -1054,13 +1584,23 @@ export async function processLeagueScores({
     );
   }
 
-  await updateSystemTracking(
-    {
-      lastProcessedWeek:
-        processedWeek,
-    },
-    "PROCESS SCORES"
-  );
+  try {
+    await updateSystemTracking(
+      {
+        lastProcessedWeek:
+          processedWeek,
+      },
+      "PROCESS SCORES"
+    );
+  } catch (trackingError) {
+    recordOptionalWriteFailure(
+      warnings,
+      "System tracking update",
+      "settings",
+      "settings/system",
+      trackingError
+    );
+  }
 
   const summary = {
     processedWeek,
@@ -1068,13 +1608,22 @@ export async function processLeagueScores({
     membersWithMatches,
     membersWithoutPicks,
     weeklyScoresCreated,
+    membersUpdated,
+    standingsUpdated:
+      membersUpdated,
     leaguesProcessed:
       leaguesSnapshot.size,
+    warnings,
   };
 
   console.log(
     "[processLeagueScores] complete",
-    summary
+    {
+      weeklyScoresCreated,
+      membersUpdated,
+      standingsUpdated:
+        membersUpdated,
+    }
   );
 
   return summary;

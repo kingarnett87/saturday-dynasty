@@ -5,21 +5,38 @@ export function formatAnnouncementDate(
     return "Just now";
   }
 
-  const date =
-    timestamp.toDate
-      ? timestamp.toDate()
-      : new Date(timestamp);
+  try {
+    const date =
+      timestamp.toDate
+        ? timestamp.toDate()
+        : new Date(timestamp);
 
-  return new Intl.DateTimeFormat(
-    "en-US",
-    {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
+    if (
+      Number.isNaN(
+        date.getTime()
+      )
+    ) {
+      return "Just now";
     }
-  ).format(date);
+
+    return new Intl.DateTimeFormat(
+      "en-US",
+      {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }
+    ).format(date);
+  } catch (error) {
+    console.error(
+      "[Announcements] date format error",
+      error,
+      timestamp
+    );
+    return "Just now";
+  }
 }
 
 export function formatBreakdown(
@@ -48,6 +65,63 @@ export function formatBreakdown(
   }
 
   return lines;
+}
+
+export function getBreakdownClass(
+  item
+) {
+  const lower = item.toLowerCase();
+
+  if (
+    lower.includes("win +") ||
+    lower.includes("ranked win") ||
+    lower.includes("covered spread")
+  ) {
+    return "sd-breakdown--positive";
+  }
+
+  if (lower.includes("upset loss")) {
+    return "sd-breakdown--negative";
+  }
+
+  return "sd-breakdown--neutral";
+}
+
+export function formatBreakdownDisplay(
+  item
+) {
+  const className =
+    getBreakdownClass(item);
+
+  if (
+    className ===
+    "sd-breakdown--positive"
+  ) {
+    return `🟢 ${item}`;
+  }
+
+  if (
+    className ===
+    "sd-breakdown--negative"
+  ) {
+    return `🔴 ${item}`;
+  }
+
+  return item;
+}
+
+export function getWeeklyTotalClass(
+  weekTotal
+) {
+  if (weekTotal > 0) {
+    return "sd-weekly-total-card--positive";
+  }
+
+  if (weekTotal < 0) {
+    return "sd-weekly-total-card--negative";
+  }
+
+  return "sd-weekly-total-card--neutral";
 }
 
 export function formatMatchup(

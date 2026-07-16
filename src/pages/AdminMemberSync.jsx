@@ -13,9 +13,7 @@ import {
 
 import { auth, db } from "../firebase";
 import PageNav from "../components/PageNav";
-
-const ADMIN_EMAIL =
-  "kingarnett87@gmail.com";
+import { isAdminUser } from "../utils/admin";
 
 export default function AdminMemberSync() {
   const [rows, setRows] = useState([]);
@@ -35,8 +33,9 @@ export default function AdminMemberSync() {
     useState("");
 
   if (
-    auth.currentUser?.email !==
-    ADMIN_EMAIL
+    !isAdminUser(
+      auth.currentUser
+    )
   ) {
     return <Navigate to="/dashboard" />;
   }

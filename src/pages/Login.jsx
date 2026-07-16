@@ -4,17 +4,67 @@ import {
 } from "react";
 
 import {
-  signInWithEmailAndPassword
+  signInWithEmailAndPassword,
+  onAuthStateChanged,
 } from "firebase/auth";
+
+import {
+  collection,
+  getDocs,
+  query,
+  where,
+} from "firebase/firestore";
 
 import {
   useNavigate
 } from "react-router-dom";
 
-import { auth } from "../firebase";
+import { auth, db } from "../firebase";
+import Logo from "../components/common/Logo";
+
+async function resolveLoginEmail(
+  identifier
+) {
+  const trimmed =
+    identifier.trim();
+
+  if (trimmed.includes("@")) {
+    return trimmed;
+  }
+
+  const usernameSnapshot =
+    await getDocs(
+      query(
+        collection(
+          db,
+          "users"
+        ),
+        where(
+          "username",
+          "==",
+          trimmed
+        )
+      )
+    );
+
+  if (
+    usernameSnapshot.empty ||
+    !usernameSnapshot.docs?.[0]
+  ) {
+    return null;
+  }
+
+  const userData =
+    usernameSnapshot.docs[0].data();
+
+  return (
+    userData.email ?? null
+  );
+}
 
 export default function Login() {
-  const [email, setEmail] =
+  const [identifier,
+    setIdentifier] =
     useState("");
 
   const [password, setPassword] =
@@ -23,14 +73,27 @@ export default function Login() {
   const [error, setError] =
     useState("");
 
+  const [submitting, setSubmitting] =
+    useState(false);
+
   const navigate =
     useNavigate();
 
   useEffect(() => {
-    if (auth.currentUser) {
-      navigate("/dashboard");
-    }
-  }, []);
+    const unsubscribe =
+      onAuthStateChanged(
+        auth,
+        (currentUser) => {
+          if (currentUser) {
+            navigate("/dashboard", {
+              replace: true,
+            });
+          }
+        }
+      );
+
+    return unsubscribe;
+  }, [navigate]);
 
   const handleLogin =
     async (e) => {
@@ -38,17 +101,104 @@ export default function Login() {
 
       setError("");
 
+      setSubmitting(true);
+
+      const trimmedIdentifier =
+        identifier.trim();
+
+      console.log(
+        "[LOGIN] identifier",
+        trimmedIdentifier
+      );
+
+      if (!trimmedIdentifier) {
+        setError(
+          "Please enter your username or email."
+        );
+        setSubmitting(false);
+        return;
+      }
+
+      let resolvedEmail =
+        null;
+
+      try {
+        resolvedEmail =
+          await resolveLoginEmail(
+            trimmedIdentifier
+          );
+      } catch (lookupError) {
+        console.log(
+          "[LOGIN] loginFailure",
+          {
+            identifier:
+              trimmedIdentifier,
+            resolvedEmail: null,
+            code: lookupError?.code,
+            message:
+              lookupError?.message,
+          }
+        );
+
+        setError(
+          "Unable to login. Please try again."
+        );
+        setSubmitting(false);
+        return;
+      }
+
+      if (!resolvedEmail) {
+        console.log(
+          "[LOGIN] loginFailure",
+          {
+            identifier:
+              trimmedIdentifier,
+            resolvedEmail: null,
+            message:
+              "Username not found.",
+          }
+        );
+
+        setError(
+          "Username not found."
+        );
+        setSubmitting(false);
+        return;
+      }
+
+      console.log(
+        "[LOGIN] resolvedEmail",
+        resolvedEmail
+      );
+
       try {
         await signInWithEmailAndPassword(
           auth,
-          email,
+          resolvedEmail,
           password
         );
 
-        navigate(
-          "/dashboard"
+        console.log(
+          "[LOGIN] loginSuccess",
+          {
+            identifier:
+              trimmedIdentifier,
+            resolvedEmail,
+          }
         );
       } catch (err) {
+        console.log(
+          "[LOGIN] loginFailure",
+          {
+            identifier:
+              trimmedIdentifier,
+            resolvedEmail,
+            code: err?.code,
+            message:
+              err?.message,
+          }
+        );
+
         console.error(err);
 
         if (
@@ -77,157 +227,127 @@ export default function Login() {
             "Unable to login. Please try again."
           );
         }
+      } finally {
+        setSubmitting(false);
       }
     };
 
   return (
-    <div
-      style={{
-        maxWidth: "600px",
-        margin: "50px auto",
-        textAlign: "center",
-      }}
-    >
+    <div className="sd-auth-page">
       <button
+        type="button"
+        className="sd-auth-back"
         onClick={() =>
           navigate("/")
         }
-        style={{
-          padding:
-            "10px 20px",
-          marginBottom:
-            "20px",
-          cursor:
-            "pointer",
-        }}
       >
         ← Back To Home
       </button>
 
-      <h1>
-        🏈 Saturday Dynasty
-      </h1>
+      <div className="sd-auth-page__brand">
+        <Logo
+          size="auth"
+          glow
+          showName
+          showTagline
+        />
+      </div>
 
-      <h2>
-        Login
-      </h2>
+      <div className="sd-auth-card">
+        <h2>
+          Login
+        </h2>
 
-      <p>
-        Build Your Dynasty.
-        Rule Saturdays.
-      </p>
-
-      {error && (
-        <p
-          style={{
-            color: "red",
-            fontWeight:
-              "bold",
-          }}
-        >
-          {error}
+        <p className="sd-text sd-text--muted">
+          Build Your Dynasty.
+          Rule Saturdays.
         </p>
-      )}
 
-      <form
-        onSubmit={
-          handleLogin
-        }
-      >
-        <input
-          type="email"
-          placeholder="Email Address"
-          value={email}
-          onChange={(e) =>
-            setEmail(
-              e.target.value
-            )
+        {error && (
+          <p
+            className="sd-alert sd-alert--error"
+            style={{ marginBottom: "var(--sd-space-md)" }}
+          >
+            {error}
+          </p>
+        )}
+
+        <form
+          onSubmit={
+            handleLogin
           }
-          style={{
-            width:
-              "300px",
-            padding:
-              "10px",
-          }}
-        />
+        >
+          <label
+            className="sd-label"
+            htmlFor="login-identifier"
+          >
+            Username or Email
+          </label>
 
-        <br />
-        <br />
+          <input
+            id="login-identifier"
+            type="text"
+            placeholder="Enter username or email"
+            value={identifier}
+            onChange={(e) =>
+              setIdentifier(
+                e.target.value
+              )
+            }
+          />
 
-        <input
-          type="password"
-          placeholder="Password"
-          value={password}
-          onChange={(e) =>
-            setPassword(
-              e.target.value
-            )
-          }
-          style={{
-            width:
-              "300px",
-            padding:
-              "10px",
-          }}
-        />
+          <input
+            type="password"
+            placeholder="Password"
+            value={password}
+            onChange={(e) =>
+              setPassword(
+                e.target.value
+              )
+            }
+          />
 
-        <br />
+          <button
+            type="submit"
+            disabled={submitting}
+          >
+            {submitting
+              ? "Logging in..."
+              : "Login"}
+          </button>
+        </form>
+
         <br />
 
         <button
-          type="submit"
-          style={{
-            padding:
-              "10px 25px",
-            cursor:
-              "pointer",
-          }}
+          type="button"
+          className="sd-auth-link"
+          onClick={() =>
+            navigate("/forgot-password")
+          }
         >
-          Login
+          Forgot Password?
         </button>
-      </form>
 
-      <br />
+        <br />
+        <br />
 
-      <button
-        onClick={() =>
-          navigate("/forgot-password")
-        }
-        style={{
-          border: "none",
-          background:
-            "transparent",
-          cursor:
-            "pointer",
-          textDecoration:
-            "underline",
-        }}
-      >
-        Forgot Password?
-      </button>
+        <p className="sd-text sd-text--muted">
+          Don't have an account?
+        </p>
 
-      <br />
-      <br />
-
-      <p>
-        Don't have an account?
-      </p>
-
-      <button
-        onClick={() =>
-          navigate(
-            "/register"
-          )
-        }
-        style={{
-          padding:
-            "10px 20px",
-          cursor:
-            "pointer",
-        }}
-      >
-        Create Account
-      </button>
+        <button
+          type="button"
+          className="sd-auth-btn"
+          onClick={() =>
+            navigate(
+              "/register"
+            )
+          }
+        >
+          Create Account
+        </button>
+      </div>
     </div>
   );
 }

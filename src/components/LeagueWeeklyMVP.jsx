@@ -13,6 +13,9 @@ import {
 
 import { db } from "../firebase";
 import WeeklyMVPCard from "./WeeklyMVPCard";
+import {
+  normalizeWeeklyMvpRecord,
+} from "../utils/weeklyMvp";
 
 export default function LeagueWeeklyMVP({
   leagueId
@@ -46,13 +49,24 @@ export default function LeagueWeeklyMVP({
           const mvpDoc =
             snapshot.docs[0];
 
-          setMvp({
-            id: mvpDoc.id,
-            ...mvpDoc.data(),
-          });
+          setMvp(
+            normalizeWeeklyMvpRecord({
+              id: mvpDoc.id,
+              ...mvpDoc.data(),
+            })
+          );
         },
         (error) => {
-          console.error(error);
+          console.error(
+            "[MVP] LeagueWeeklyMVP query failed",
+            {
+              leagueId,
+              code: error?.code,
+              message:
+                error?.message,
+            },
+            error
+          );
           setMvp(null);
         }
       );
@@ -62,13 +76,17 @@ export default function LeagueWeeklyMVP({
   }, [leagueId]);
 
   if (!mvp) {
-    return null;
+    return (
+      <p className="sd-text sd-text--muted sd-text--sm">
+        No MVP awarded yet.
+      </p>
+    );
   }
 
   return (
     <WeeklyMVPCard
       week={mvp.week}
-      username={mvp.username}
+      winners={mvp.winners}
       points={mvp.points}
     />
   );

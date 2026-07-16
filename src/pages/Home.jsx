@@ -1,29 +1,47 @@
 import { Link } from "react-router-dom";
+import Logo from "../components/common/Logo";
 
 export default function Home() {
   return (
-    <div style={{ textAlign: "center", marginTop: "50px" }}>
-      <h1>Saturday Dynasty</h1>
+    <div className="sd-auth-page sd-auth-page--landing">
+      <div className="sd-auth-page__brand">
+        <Logo
+          size="auth"
+          glow
+          showName
+          showTagline
+        />
+      </div>
 
-      <h2>The Ultimate College Football Fantasy League</h2>
+      <div className="sd-auth-card">
+        <h2>
+          The Ultimate College Football Fantasy League
+        </h2>
 
-      <p>
-        Draft one team from each Power Conference and compete
-        for a National Championship.
-      </p>
+        <p className="sd-text sd-text--muted">
+          Draft one team from each Power Conference and compete
+          for a National Championship.
+        </p>
 
-      <div>
-        <Link to="/login">
-          <button>Login</button>
-        </Link>
+        <div className="sd-stack" style={{ marginTop: "var(--sd-space-md)" }}>
+          <Link to="/login">
+            <button type="button" className="sd-auth-btn">
+              Login
+            </button>
+          </Link>
 
-        <Link to="/register">
-          <button>Sign Up</button>
-        </Link>
+          <Link to="/register">
+            <button type="button" className="sd-auth-btn">
+              Sign Up
+            </button>
+          </Link>
 
-        <Link to="/create-league">
-          <button>Create League</button>
-        </Link>
+          <Link to="/create-league">
+            <button type="button" className="sd-auth-btn">
+              Create League
+            </button>
+          </Link>
+        </div>
       </div>
     </div>
   );

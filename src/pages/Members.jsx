@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  useParams,
-  useSearchParams
+  useParams
 } from "react-router-dom";
 import {
   collection,
@@ -11,24 +10,24 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
-import PageNav from "../components/PageNav";
-import AdminReadOnlyBanner from "../components/AdminReadOnlyBanner";
 
 import {
   canViewTiebreaker,
   hasTiebreakerSubmission
 } from "../utils/tiebreakerPrivacy";
+import {
+  buildMemberDisplayRecord,
+} from "../utils/memberDisplay";
+import {
+  isOfficialLeague,
+} from "../utils/officialLeague";
 
 export default function Members() {
   const { leagueId } = useParams();
-  const [searchParams] =
-    useSearchParams();
-  const isAdminView =
-    searchParams.get(
-      "adminView"
-    ) === "1";
 
   const [members, setMembers] = useState([]);
+  const [hideOwner, setHideOwner] =
+    useState(false);
 
   useEffect(() => {
     loadMembers();
@@ -40,8 +39,18 @@ export default function Members() {
         doc(db, "leagues", leagueId)
       );
 
+      const leagueData =
+        leagueDoc.data();
+
+      setHideOwner(
+        isOfficialLeague({
+          id: leagueDoc.id,
+          ...leagueData,
+        })
+      );
+
       const leagueOwner =
-        leagueDoc.data()?.owner;
+        leagueData?.owner;
 
       const snapshot = await getDocs(
         collection(
@@ -57,40 +66,13 @@ export default function Members() {
       for (const memberDoc of snapshot.docs) {
         const memberData = memberDoc.data();
 
-        let username = "Unknown User";
-        let city = "";
-        let state = "";
-
-        try {
-          const userDoc = await getDoc(
-            doc(db, "users", memberDoc.id)
-          );
-
-          if (userDoc.exists()) {
-            username =
-              userDoc.data().username ||
-              memberData.email;
-
-            city =
-              userDoc.data().city || "";
-
-            state =
-              userDoc.data().state || "";
-          }
-        } catch (err) {
-          console.log(err);
-        }
-
-        memberList.push({
-          id: memberDoc.id,
-          username,
-          city,
-          state,
-          isOwner:
-            memberData.email ===
-            leagueOwner,
-          ...memberData,
-        });
+        memberList.push(
+          await buildMemberDisplayRecord({
+            memberUid: memberDoc.id,
+            memberData,
+            leagueOwnerEmail: leagueOwner,
+          })
+        );
       }
 
       memberList.sort(
@@ -106,20 +88,10 @@ export default function Members() {
   };
 
   return (
-    <div
-      style={{
-        maxWidth: "1100px",
-        margin: "40px auto",
-        textAlign: "center",
-      }}
-    >
-      <PageNav />
-
-      {isAdminView && (
-        <AdminReadOnlyBanner />
-      )}
-
-      <h1>🏈 League Members</h1>
+    <div className="sd-stadium-panel sd-stack sd-stack--lg">
+      <h1 className="sd-heading sd-heading--lg">
+        🏈 League Members
+      </h1>
 
       <h3>
         Total Members: {members.length}
@@ -140,7 +112,8 @@ export default function Members() {
           <h2>
             #{index + 1} {member.username}
 
-            {member.isOwner && (
+            {member.isOwner &&
+              !hideOwner && (
               <span
                 style={{
                   color: "gold",

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { motion } from "framer-motion";
 
 import {
   useParams,
@@ -14,17 +15,23 @@ import {
 import { auth, db } from "../firebase";
 
 import PageNav from "../components/PageNav";
+import AppShell from "../components/layout/AppShell";
+import { Button, Card, Badge, StatCard } from "../components/ui";
 import SeasonCountdown from "../components/SeasonCountdown";
+import Logo from "../components/common/Logo";
+import AppLoading from "../components/common/AppLoading";
 
 import PostAnnouncement from "../components/PostAnnouncement";
 import LeagueAnnouncements from "../components/LeagueAnnouncements";
 import LeagueActivityFeed from "../components/LeagueActivityFeed";
 import BigChallengeBadge from "../components/BigChallengeBadge";
+import OfficialLeagueBadge from "../components/OfficialLeagueBadge";
 import LeagueWeeklyMVP from "../components/LeagueWeeklyMVP";
 import LeagueRecords from "../components/LeagueRecords";
 
-import { isAdminUser } from "../utils/planPermissions";
+import { isAdminUser } from "../utils/admin";
 import { isSeasonLongLeague } from "../utils/leagueTypes";
+import { isOfficialLeague } from "../utils/officialLeague";
 
 export default function LeagueDetails() {
 
@@ -90,35 +97,21 @@ export default function LeagueDetails() {
 
   if (loading) {
     return (
-      <div
-        style={{
-          textAlign: "center",
-          marginTop: "50px",
-        }}
-      >
+      <AppShell>
         <PageNav />
-
-        <h2>
-          Loading League...
-        </h2>
-      </div>
+        <AppLoading message="Loading league..." />
+      </AppShell>
     );
   }
 
   if (!league) {
     return (
-      <div
-        style={{
-          textAlign: "center",
-          marginTop: "50px",
-        }}
-      >
+      <AppShell>
         <PageNav />
-
-        <h2>
+        <h2 className="sd-heading sd-heading--lg">
           League Not Found
         </h2>
-      </div>
+      </AppShell>
     );
   }
 
@@ -148,294 +141,236 @@ export default function LeagueDetails() {
     auth.currentUser?.email;
 
   return (
-    <div
-      style={{
-        maxWidth: "1000px",
-        margin: "40px auto",
-        textAlign: "center",
-      }}
-    >
+    <AppShell>
       <PageNav />
-
       <SeasonCountdown />
 
-      <h1>
-        🏈 {league.leagueName}
-      </h1>
+      <motion.div
+        className="sd-page-brand sd-page-brand--row"
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+      >
+        <Logo
+          size="page"
+          glow
+        />
+        <div>
+          <span className="sd-gameday-strip">
+            League Hub
+          </span>
+          <h1 className="sd-page-brand__title">
+            <span>{league.leagueName}</span>
+            {isOfficialLeague(league) && (
+              <>
+                {" "}
+                <OfficialLeagueBadge />
+              </>
+            )}
+          </h1>
+          <p className="sd-page-brand__subtitle">
+            League Code: {league.leagueCode}
+          </p>
+        </div>
+      </motion.div>
 
-      {isSeasonLongLeague(
-        league
-      ) && (
-        <div
-          style={{
-            maxWidth: "320px",
-            margin: "0 auto 20px",
-          }}
+      <div
+        className="sd-row"
+        style={{
+          marginBottom: "var(--sd-space-lg)",
+          justifyContent: "center",
+        }}
+      >
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={copyLeagueCode}
         >
-          <BigChallengeBadge />
+          📋 Copy Code
+        </Button>
+      </div>
+
+      {copyMessage && (
+        <div className="sd-alert sd-alert--success">
+          {copyMessage}
         </div>
       )}
 
-      <p>
-        <strong>
-          League Code:
-        </strong>{" "}
-        {league.leagueCode}
-      </p>
+      <div className="sd-stadium-panel sd-stack sd-stack--lg">
+        <div className="sd-row">
+          {isSeasonLongLeague(league) && (
+            <BigChallengeBadge />
+          )}
+        </div>
 
-      <button
-        onClick={copyLeagueCode}
-        style={{
-          padding: "10px 20px",
-          cursor: "pointer",
-          marginBottom: "15px",
-        }}
-      >
-        📋 Copy League Code
-      </button>
+        <div className="sd-grid sd-grid--3">
+          {isOfficialLeague(league) ? (
+            <StatCard
+              label="League"
+              value="Official Saturday Dynasty League"
+              icon="🛡"
+              delay={0.05}
+            />
+          ) : (
+            <StatCard
+              label="Owner"
+              value={
+                league.ownerUsername ||
+                league.owner?.split("@")[0] ||
+                league.owner
+              }
+              icon="👑"
+              delay={0.05}
+            />
+          )}
+          <StatCard
+            label="Members"
+            value={`${league.members?.length || 0}${
+              isOfficialLeague(league)
+                ? ""
+                : " / 75"
+            }`}
+            icon="👥"
+            delay={0.1}
+          />
+          <StatCard
+            label="League Code"
+            value={league.leagueCode}
+            icon="🔑"
+            delay={0.15}
+            className="sd-stat-card--compact"
+          />
+        </div>
 
-      <p>{copyMessage}</p>
+        <Card title="League Dashboard">
+          <p className="sd-text">
+            Select one team from SEC · Big Ten · ACC · Big 12 · Group of 5
+          </p>
+          <p className="sd-text sd-text--muted">
+            Army vs Navy score prediction serves as the season tiebreaker.
+          </p>
+        </Card>
 
-      <p>
-        <strong>
-          Owner:
-        </strong>{" "}
-        {league.owner}
-      </p>
+        <Card title="📨 Invite Players">
+          <p className="sd-text">
+            Share this league code with players:
+          </p>
+          <p className="sd-heading sd-heading--md">
+            {league.leagueCode}
+          </p>
+          <p className="sd-text sd-text--muted sd-text--sm">
+            Players must enter the league code manually to join.
+          </p>
+        </Card>
 
-      <p>
-        <strong>
-          Members:
-        </strong>{" "}
-        {league.members?.length || 0}
-        {league.isAdminLeague
-          ? " (Unlimited)"
-          : " / 75"}
-      </p>
+        <LeagueWeeklyMVP leagueId={leagueId} />
+        <LeagueRecords leagueId={leagueId} />
 
-      {league.isAdminLeague && (
-        <p
-          style={{
-            color: "gold",
-            fontWeight: "bold",
-            fontSize: "18px",
-          }}
-        >
-          👑 Official Saturday Dynasty
-          League
-        </p>
-      )}
-
-      <hr
-        style={{
-          margin: "30px 0",
-        }}
-      />
-
-      <div
-        style={{
-          border:
-            "1px solid #ccc",
-          borderRadius: "12px",
-          padding: "20px",
-          marginBottom: "25px",
-        }}
-      >
-        <h2>
-          League Dashboard
-        </h2>
-
-        <p>
-          Select one team from:
-        </p>
-
-        <p>
-          SEC • Big Ten • ACC •
-          Big 12 • Group of 5
-        </p>
-
-        <p>
-          Army vs Navy score
-          prediction serves as the
-          season tiebreaker.
-        </p>
-      </div>
-
-      <div
-        style={{
-          border:
-            "1px solid #ccc",
-          borderRadius: "12px",
-          padding: "20px",
-          marginBottom: "25px",
-        }}
-      >
-        <h2>
-          📨 Invite Players
-        </h2>
-
-        <p>
-          Share this League Code:
-        </p>
-
-        <h3>
-          {league.leagueCode}
-        </h3>
-
-        <p>
-          Players must enter the
-          League Code manually to
-          join.
-        </p>
-      </div>
-
-      <LeagueWeeklyMVP
-        leagueId={leagueId}
-      />
-
-      <LeagueRecords
-        leagueId={leagueId}
-      />
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            "repeat(auto-fit,minmax(220px,1fr))",
-          gap: "15px",
-        }}
-      >
-        <button
-          onClick={() =>
-            navigate(
-              `/league/${leagueId}/team-selection`
-            )
-          }
-        >
-          🏈 My Teams
-        </button>
-
-        <button
-          onClick={() =>
-            navigate(
-              `/league/${leagueId}/members`
-            )
-          }
-        >
-          👥 Members
-        </button>
-
-        <button
-          onClick={() =>
-            navigate(
-              `/league/${leagueId}/standings`
-            )
-          }
-        >
-          🏆 Standings
-        </button>
-
-        <button
-          onClick={() =>
-            navigate(
-              "/history"
-            )
-          }
-        >
-          📈 My History
-        </button>
-
-        <button
-          onClick={() =>
-            navigate(
-              "/weekly-results"
-            )
-          }
-        >
-          📊 Weekly Results
-        </button>
-
-        {isAdmin && (
+        <div className="sd-action-grid">
           <button
+            type="button"
+            className="sd-action-tile"
             onClick={() =>
-              navigate(
-                "/admin-scoring"
-              )
+              navigate(`/league/${leagueId}/team-selection`)
             }
           >
-            👑 Admin Scoring
+            <span className="sd-action-tile__icon">🏈</span>
+            My Teams
           </button>
-        )}
-
-        {(isOwner || isAdmin) && (
           <button
+            type="button"
+            className="sd-action-tile"
             onClick={() =>
-              navigate(
-                `/league/${leagueId}/settings`
-              )
+              navigate(`/league/${leagueId}/members`)
             }
           >
-            ⚙️ League Settings
+            <span className="sd-action-tile__icon">👥</span>
+            Members
           </button>
-        )}
+          <button
+            type="button"
+            className="sd-action-tile"
+            onClick={() =>
+              navigate(`/league/${leagueId}/standings`)
+            }
+          >
+            <span className="sd-action-tile__icon">🏆</span>
+            Standings
+          </button>
+          <button
+            type="button"
+            className="sd-action-tile"
+            onClick={() => navigate("/history")}
+          >
+            <span className="sd-action-tile__icon">📈</span>
+            My History
+          </button>
+          <button
+            type="button"
+            className="sd-action-tile"
+            onClick={() =>
+              navigate("/weekly-results")
+            }
+          >
+            <span className="sd-action-tile__icon">📊</span>
+            Weekly Results
+          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              className="sd-action-tile"
+              onClick={() =>
+                navigate("/admin-scoring")
+              }
+            >
+              <span className="sd-action-tile__icon">👑</span>
+              Admin Scoring
+            </button>
+          )}
+          {(isOwner || isAdmin) && (
+            <button
+              type="button"
+              className="sd-action-tile"
+              onClick={() =>
+                navigate(`/league/${leagueId}/settings`)
+              }
+            >
+              <span className="sd-action-tile__icon">⚙️</span>
+              League Settings
+            </button>
+          )}
+        </div>
+
+        <PostAnnouncement
+          leagueId={leagueId}
+          ownerEmail={league.owner}
+        />
+        <LeagueAnnouncements leagueId={leagueId} />
+        <LeagueActivityFeed leagueId={leagueId} />
+
+        <Card title="Scoring System">
+          <ul
+            className="sd-text"
+            style={{
+              margin: 0,
+              paddingLeft: "1.25rem",
+            }}
+          >
+            <li>Win Game = +1</li>
+            <li>Defeat Ranked Team = +2</li>
+            <li>Cover Spread = +1</li>
+            <li>Lose to 10+ Point Underdog = -3</li>
+          </ul>
+          <hr className="sd-divider" />
+          <p className="sd-text sd-text--muted sd-text--sm">
+            Maximum 4 points per team · Maximum 20 points per player
+          </p>
+          <p className="sd-text sd-text--muted sd-text--sm">
+            Weekly Maximum: 20 Points
+            <br />
+            Season Maximum: Unlimited
+          </p>
+        </Card>
       </div>
-
-      <br />
-      <PostAnnouncement
-  leagueId={leagueId}
-  ownerEmail={league.owner}
-/>
-
-<LeagueAnnouncements
-  leagueId={leagueId}
-/>
-
-      <LeagueActivityFeed
-        leagueId={leagueId}
-      />
-
-      <div
-        style={{
-          border:
-            "1px solid #ccc",
-          borderRadius: "12px",
-          padding: "20px",
-          marginTop: "20px",
-        }}
-      >
-        <h3>
-          Scoring System
-        </h3>
-
-        <p>
-          Win Game = +1
-        </p>
-
-        <p>
-          Defeat Ranked Team = +2
-        </p>
-
-        <p>
-          Cover Spread = +1
-        </p>
-
-        <p>
-          Lose to 10+ Point
-          Underdog = -3
-        </p>
-
-        <hr />
-
-        <p>
-          Maximum 4 points per
-          team
-        </p>
-
-        <p>
-          Maximum 16 points per
-          player
-        </p>
-      </div>
-    </div>
+    </AppShell>
   );
 }

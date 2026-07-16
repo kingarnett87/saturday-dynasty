@@ -11,6 +11,9 @@ import {
 
 import { db } from "../firebase";
 import { useSystemMode } from "./useSystemMode";
+import {
+  isLeagueActive,
+} from "../utils/leagueNameUniqueness";
 
 export function useMissionControl() {
   const system = useSystemMode();
@@ -78,12 +81,18 @@ export function useMissionControl() {
         ),
         (snapshot) => {
           const leaguesData =
-            snapshot.docs.map(
-              (leagueDoc) => ({
-                id: leagueDoc.id,
-                ...leagueDoc.data(),
-              })
-            );
+            snapshot.docs
+              .map(
+                (leagueDoc) => ({
+                  id: leagueDoc.id,
+                  ...leagueDoc.data(),
+                })
+              )
+              .filter((league) =>
+                isLeagueActive(
+                  league
+                )
+              );
 
           setLeagues(leaguesData);
 

@@ -6,7 +6,25 @@ export const OWNER_PLANS = {
   ELITE: "Elite",
 };
 
-const ADMIN_EMAIL = "kingarnett87@gmail.com";
+export {
+  ADMIN_EMAIL,
+  isAdminUser,
+} from "./admin";
+
+import { isAdminUser } from "./admin";
+import {
+  getTierLimits,
+  SUBSCRIPTION_PLANS,
+} from "../config/subscriptionPlans";
+import {
+  canCreateLeague as canCreateLeagueBySubscription,
+  canCreatePublicLeague as canCreatePublicLeagueBySubscription,
+  canSendEmailInvite as canSendEmailInviteBySubscription,
+  canSendTextInvite as canSendTextInviteBySubscription,
+  getEffectivePlanLimits,
+  hasActiveOwnerSubscription,
+  isAppBetaMode,
+} from "./subscriptionAccess";
 
 const PLAN_RANK = {
   None: 0,
@@ -17,34 +35,10 @@ const PLAN_RANK = {
 };
 
 const PLAN_CONFIG = {
-  Basic: {
-    maxLeagues: 1,
-    maxMembers: 10,
-    canSendEmailInvites: false,
-    canSendTextInvites: false,
-    canCreatePublicLeague: false,
-  },
-  Premium: {
-    maxLeagues: 5,
-    maxMembers: 20,
-    canSendEmailInvites: false,
-    canSendTextInvites: false,
-    canCreatePublicLeague: false,
-  },
-  Pro: {
-    maxLeagues: 15,
-    maxMembers: 50,
-    canSendEmailInvites: false,
-    canSendTextInvites: false,
-    canCreatePublicLeague: false,
-  },
-  Elite: {
-    maxLeagues: 999999,
-    maxMembers: 999999,
-    canSendEmailInvites: true,
-    canSendTextInvites: true,
-    canCreatePublicLeague: true,
-  },
+  Basic: getTierLimits("basic"),
+  Premium: getTierLimits("premium"),
+  Pro: getTierLimits("pro"),
+  Elite: getTierLimits("elite"),
 };
 
 const DEFAULT_LIMITS = {
@@ -53,14 +47,30 @@ const DEFAULT_LIMITS = {
   canSendEmailInvites: false,
   canSendTextInvites: false,
   canCreatePublicLeague: false,
+  customLeagueLogo: false,
+  leagueChat: false,
+  advancedStatistics: false,
+  weeklyReports: false,
+  featuredChallengeLeague: false,
+  prioritySupport: false,
 };
 
-export function isAdminUser(user) {
-  return user?.email === ADMIN_EMAIL;
-}
-
 export function getPlanLimits(plan) {
-  return PLAN_CONFIG[plan] ?? DEFAULT_LIMITS;
+  if (plan === "None") {
+    return {
+      ...DEFAULT_LIMITS,
+      maxLeagues:
+        SUBSCRIPTION_PLANS.free
+          .leagueLimit,
+      maxMembers:
+        SUBSCRIPTION_PLANS.free
+          .memberLimit,
+    };
+  }
+
+  return (
+    PLAN_CONFIG[plan] ?? DEFAULT_LIMITS
+  );
 }
 
 export function getOwnerPlanFromApplication(applicationType) {
@@ -114,7 +124,10 @@ export function canCreateBigChallengeLeague(
   user,
   existingBigChallengeCount
 ) {
-  if (isAdminUser(user)) {
+  if (
+    isAdminUser(user) ||
+    isAppBetaMode()
+  ) {
     return true;
   }
 
@@ -127,40 +140,51 @@ export function canCreateBigChallengeLeague(
   );
 }
 
-export function canCreateLeague(user) {
-  if (isAdminUser(user)) {
-    return true;
-  }
-
-  const limits = getPlanLimits(user?.ownerPlan);
-
-  return (
-    user?.ownerStatus === "Approved" &&
-    user?.isLeagueOwner === true &&
-    limits.maxLeagues > 0
+export function canCreateLeague(
+  user,
+  leaguesCreated = 0
+) {
+  return canCreateLeagueBySubscription(
+    user,
+    leaguesCreated
   );
 }
 
 export function canCreatePublicLeague(user) {
-  if (isAdminUser(user)) {
-    return true;
-  }
-
-  return getPlanLimits(user?.ownerPlan).canCreatePublicLeague;
+  return canCreatePublicLeagueBySubscription(
+    user
+  );
 }
 
 export function canSendEmailInvite(user) {
-  if (isAdminUser(user)) {
-    return true;
-  }
-
-  return getPlanLimits(user?.ownerPlan).canSendEmailInvites;
+  return canSendEmailInviteBySubscription(
+    user
+  );
 }
 
 export function canSendTextInvite(user) {
+  return canSendTextInviteBySubscription(
+    user
+  );
+}
+
+export function isApprovedOwner(user) {
   if (isAdminUser(user)) {
     return true;
   }
 
-  return getPlanLimits(user?.ownerPlan).canSendTextInvites;
+  if (isAppBetaMode()) {
+    return true;
+  }
+
+  return hasActiveOwnerSubscription(
+    user
+  );
 }
+
+export {
+  getEffectivePlanLimits,
+  hasActiveOwnerSubscription,
+  isAppBetaMode,
+  shouldShowPaywalls,
+} from "./subscriptionAccess";

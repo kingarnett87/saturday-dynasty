@@ -1,7 +1,7 @@
+import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
 import {
-  useParams,
-  useSearchParams
+  useParams
 } from "react-router-dom";
 import {
   collection,
@@ -11,22 +11,162 @@ import {
 } from "firebase/firestore";
 
 import { db } from "../firebase";
-import PageNav from "../components/PageNav";
-import AdminReadOnlyBanner from "../components/AdminReadOnlyBanner";
+import { Badge } from "../components/ui";
+import AppLoading from "../components/common/AppLoading";
 import {
-  formatRankMovement,
-} from "../utils/formatters";
+  buildMemberDisplayRecord,
+} from "../utils/memberDisplay";
+import {
+  isOfficialLeague,
+} from "../utils/officialLeague";
+import OfficialLeagueBadge from "../components/OfficialLeagueBadge";
+import {
+  formatMemberLocation,
+  formatTeamPicksLine,
+  getPlayerRank,
+  getRankIndicator,
+} from "../utils/standingsDisplay";
+
+function RankIndicator({ player }) {
+  const indicator =
+    getRankIndicator(player);
+
+  if (!indicator) {
+    return null;
+  }
+
+  return (
+    <span
+      className={`sd-lb-ind sd-lb-ind--${indicator.type}`}
+      title={indicator.label}
+      aria-label={indicator.label}
+    >
+      {indicator.icon}
+    </span>
+  );
+}
+
+function PodiumSpot({
+  player,
+  place,
+  pedestal,
+}) {
+  const location =
+    formatMemberLocation(player);
+
+  return (
+    <motion.div
+      className={`sd-podium-spot sd-podium-spot--${pedestal}`}
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35 }}
+    >
+      <div className="sd-podium-spot__card">
+        <span className="sd-podium-spot__place">
+          {place}
+        </span>
+        {player.currentRank === 1 && (
+          <span
+            className="sd-podium-spot__leader"
+            title="Current Leader"
+            aria-label="Current Leader"
+          >
+            🔥
+          </span>
+        )}
+        <p className="sd-podium-spot__name">
+          {player.username}
+        </p>
+        <p className="sd-podium-spot__points">
+          {player.totalPoints}
+          <span> pts</span>
+        </p>
+        {location && (
+          <p className="sd-podium-spot__location">
+            {location}
+          </p>
+        )}
+        {player.isOwner && (
+          <Badge variant="gold">👑</Badge>
+        )}
+      </div>
+      <div className="sd-podium-spot__pedestal" />
+    </motion.div>
+  );
+}
+
+function LeaderboardRow({
+  player,
+  index,
+}) {
+  const rank = getPlayerRank(
+    player,
+    index
+  );
+  const location =
+    formatMemberLocation(player);
+  const picksLine =
+    formatTeamPicksLine(player);
+
+  return (
+    <motion.article
+      className={`sd-lb-row ${
+        rank === 1
+          ? "sd-lb-row--leader"
+          : ""
+      }`}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{
+        delay: index * 0.02,
+      }}
+    >
+      <div className="sd-lb-row__rank-col">
+        <span className="sd-lb-row__rank">
+          {rank}
+        </span>
+        <RankIndicator
+          player={player}
+        />
+      </div>
+
+      <div className="sd-lb-row__body">
+        <div className="sd-lb-row__top">
+          <p className="sd-lb-row__name">
+            {player.username}
+            {player.isOwner && (
+              <span className="sd-lb-row__owner">
+                👑
+              </span>
+            )}
+          </p>
+          <p className="sd-lb-row__points">
+            {player.totalPoints}
+          </p>
+        </div>
+
+        {location && (
+          <p className="sd-lb-row__location">
+            {location}
+          </p>
+        )}
+
+        <p
+          className="sd-lb-row__picks"
+          title={picksLine}
+        >
+          {picksLine}
+        </p>
+      </div>
+    </motion.article>
+  );
+}
 
 export default function Standings() {
   const { leagueId } = useParams();
-  const [searchParams] =
-    useSearchParams();
-  const isAdminView =
-    searchParams.get(
-      "adminView"
-    ) === "1";
 
   const [standings, setStandings] = useState([]);
+  const [league, setLeague] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -39,8 +179,21 @@ export default function Standings() {
         doc(db, "leagues", leagueId)
       );
 
+      const leagueData =
+        leagueDoc.data();
+
+      setLeague({
+        id: leagueDoc.id,
+        ...leagueData,
+      });
+
       const leagueOwner =
-        leagueDoc.data()?.owner;
+        leagueData?.owner;
+      const hideOwner =
+        isOfficialLeague({
+          id: leagueDoc.id,
+          ...leagueData,
+        });
 
       const membersSnapshot = await getDocs(
         collection(
@@ -56,72 +209,26 @@ export default function Standings() {
       for (const memberDoc of membersSnapshot.docs) {
         const memberData = memberDoc.data();
 
-        let username =
-          memberData.email || "Unknown User";
-
-        let city = "";
-        let state = "";
-
-        try {
-          const userDoc = await getDoc(
-            doc(db, "users", memberDoc.id)
-          );
-
-          if (userDoc.exists()) {
-            const userData = userDoc.data();
-
-            username =
-              userData.username ||
-              memberData.email;
-
-            city = userData.city || "";
-            state = userData.state || "";
-          }
-        } catch (error) {
-          console.log(error);
-        }
-
-        standingsData.push({
-          id: memberDoc.id,
-          username,
-          city,
-          state,
-
-          isOwner:
-            memberData.email ===
-            leagueOwner,
-
-          totalPoints:
-            memberData.totalPoints || 0,
-
-          secTeam:
-            memberData.secTeam || "",
-
-          bigTenTeam:
-            memberData.bigTenTeam || "",
-
-          accTeam:
-            memberData.accTeam || "",
-
-          big12Team:
-            memberData.big12Team || "",
-
-          g5Team:
-            memberData.g5Team || "",
-
-          currentRank:
-            memberData.currentRank ??
-            null,
-          previousRank:
-            memberData.previousRank ??
-            null,
-          rankMovement:
-            memberData.rankMovement ??
-            0,
-        });
+        standingsData.push(
+          await buildMemberDisplayRecord({
+            memberUid: memberDoc.id,
+            memberData,
+            leagueOwnerEmail: leagueOwner,
+          })
+        );
       }
 
-      standingsData.sort(
+      const normalizedStandings =
+        hideOwner
+          ? standingsData.map(
+              (player) => ({
+                ...player,
+                isOwner: false,
+              })
+            )
+          : standingsData;
+
+      normalizedStandings.sort(
         (a, b) =>
           (a.currentRank ||
             999) -
@@ -131,7 +238,9 @@ export default function Standings() {
           (a.totalPoints || 0)
       );
 
-      setStandings(standingsData);
+      setStandings(
+        normalizedStandings
+      );
     } catch (error) {
       console.error(error);
     }
@@ -141,141 +250,66 @@ export default function Standings() {
 
   if (loading) {
     return (
-      <div
-        style={{
-          maxWidth: "1100px",
-          margin: "40px auto",
-          textAlign: "center",
-        }}
-      >
-        <PageNav />
-
-        <h2>Loading Standings...</h2>
-      </div>
+      <AppLoading message="Loading standings..." />
     );
   }
 
   return (
-    <div
-      style={{
-        maxWidth: "1100px",
-        margin: "40px auto",
-        textAlign: "center",
-      }}
-    >
-      <PageNav />
-
-      {isAdminView && (
-        <AdminReadOnlyBanner />
+    <div className="sd-standings sd-stadium-panel">
+      {isOfficialLeague(league) && (
+        <div className="sd-standings__badge">
+          <OfficialLeagueBadge />
+        </div>
       )}
 
-      <h1>🏆 League Standings</h1>
-
-      <h3>
-        Total Members: {standings.length}
-      </h3>
-
-      <br />
-
-      {standings.map((player, index) => {
-        const rankLabel =
-          player.currentRank ||
-          index + 1;
-
-        const movementLabel =
-          formatRankMovement(
-            player
-          );
-
-        return (
-        <div
-          key={player.id}
-          style={{
-            border: "1px solid #ccc",
-            borderRadius: "12px",
-            padding: "20px",
-            marginBottom: "20px",
-          }}
+      {standings.length >= 3 && (
+        <section
+          className="sd-standings-podium"
+          aria-label="Top 3 podium"
         >
-          <h2>
-            #{rankLabel}{" "}
-            {player.username}
-            {movementLabel && (
-              <span
-                style={{
-                  marginLeft: "10px",
-                  fontSize: "18px",
-                  color:
-                    movementLabel ===
-                    "NEW"
-                      ? "#1565c0"
-                      : movementLabel.startsWith(
-                          "↑"
-                        )
-                      ? "#2e7d32"
-                      : movementLabel.startsWith(
-                          "↓"
-                        )
-                      ? "#c62828"
-                      : "#666",
-                }}
-              >
-                {movementLabel}
-              </span>
-            )}
+          <div className="sd-podium-mobile">
+            <PodiumSpot
+              player={standings[1]}
+              place="2nd"
+              pedestal="second"
+            />
+            <PodiumSpot
+              player={standings[0]}
+              place="1st"
+              pedestal="first"
+            />
+            <PodiumSpot
+              player={standings[2]}
+              place="3rd"
+              pedestal="third"
+            />
+          </div>
+        </section>
+      )}
 
-            {player.isOwner && (
-              <span
-                style={{
-                  color: "gold",
-                  marginLeft: "10px",
-                  fontSize: "18px",
-                }}
-              >
-                👑 League Owner
-              </span>
-            )}
+      <section
+        className="sd-standings-board"
+        aria-label="Full leaderboard"
+      >
+        <header className="sd-standings-board__header">
+          <h2 className="sd-standings-board__title">
+            Leaderboard
           </h2>
+          <span className="sd-standings-board__count">
+            {standings.length} players
+          </span>
+        </header>
 
-          <p>
-            📍 {player.city}, {player.state}
-          </p>
-
-          <h3>
-            {player.totalPoints} Points
-          </h3>
-
-          <hr />
-
-          <h3>Selected Teams</h3>
-
-          <p>
-            <strong>SEC:</strong>{" "}
-            {player.secTeam || "-"}
-          </p>
-
-          <p>
-            <strong>Big Ten:</strong>{" "}
-            {player.bigTenTeam || "-"}
-          </p>
-
-          <p>
-            <strong>ACC:</strong>{" "}
-            {player.accTeam || "-"}
-          </p>
-
-          <p>
-            <strong>Big 12:</strong>{" "}
-            {player.big12Team || "-"}
-          </p>
-
-          <p>
-            <strong>Group of 5:</strong>{" "}
-            {player.g5Team || "-"}
-          </p>
+        <div className="sd-standings-board__list">
+          {standings.map((player, index) => (
+            <LeaderboardRow
+              key={player.id}
+              player={player}
+              index={index}
+            />
+          ))}
         </div>
-        );
-      })}
+      </section>
     </div>
   );
 }

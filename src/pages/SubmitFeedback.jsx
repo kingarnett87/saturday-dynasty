@@ -4,8 +4,6 @@ import { useNavigate } from "react-router-dom";
 import {
   addDoc,
   collection,
-  doc,
-  getDoc,
   serverTimestamp,
 } from "firebase/firestore";
 
@@ -14,6 +12,13 @@ import PageNav from "../components/PageNav";
 import {
   FEEDBACK_CATEGORIES,
 } from "../utils/feedback";
+import {
+  assertCleanContent,
+  OFFENSIVE_LANGUAGE_MESSAGE,
+} from "../utils/contentSafety";
+import {
+  getUsernameForUser,
+} from "../utils/leagueActivity";
 
 export default function SubmitFeedback() {
   const navigate = useNavigate();
@@ -44,28 +49,25 @@ export default function SubmitFeedback() {
         return;
       }
 
+      try {
+        assertCleanContent(
+          message
+        );
+      } catch (error) {
+        setResult(error.message);
+        setSubmitting(false);
+        return;
+      }
+
       setSubmitting(true);
       setResult("");
 
       try {
-        let username =
-          auth.currentUser?.email ||
-          "User";
-
-        const userDoc = await getDoc(
-          doc(
-            db,
-            "users",
-            auth.currentUser.uid
-          )
-        );
-
-        if (userDoc.exists()) {
-          username =
-            userDoc.data()
-              .username ||
-            username;
-        }
+        const username =
+          await getUsernameForUser(
+            auth.currentUser.uid,
+            "Player"
+          );
 
         await addDoc(
           collection(
@@ -204,6 +206,10 @@ export default function SubmitFeedback() {
           }}
           placeholder="Tell us what's on your mind..."
         />
+
+        <p className="sd-text sd-text--sm sd-text--muted">
+          {OFFENSIVE_LANGUAGE_MESSAGE}
+        </p>
 
         <button
           type="submit"

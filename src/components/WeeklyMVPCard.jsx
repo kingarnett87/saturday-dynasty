@@ -1,52 +1,69 @@
+import {
+  formatWeeklyMvpDisplayNames,
+} from "../utils/weeklyMvp";
+import {
+  sanitizePublicLabel,
+} from "../utils/publicDisplay";
+
 export default function WeeklyMVPCard({
   week,
   username,
+  winners,
   points,
   highlight = false,
 }) {
-  if (!week || !username) {
+  const displayNames =
+    winners?.length
+      ? formatWeeklyMvpDisplayNames(
+          winners
+        )
+      : sanitizePublicLabel(
+          username
+        );
+
+  const resolvedNames =
+    displayNames ||
+    (winners?.length === 1
+      ? sanitizePublicLabel(
+          winners[0].username,
+          winners[0].memberId
+        )
+      : "");
+
+  if (
+    !week ||
+    !resolvedNames
+  ) {
     return null;
   }
 
+  const isCoMvp =
+    winners?.length > 1;
+
   return (
     <div
-      style={{
-        border: highlight
-          ? "2px solid #f0c040"
-          : "1px solid #ccc",
-        borderRadius: "12px",
-        padding: "20px",
-        marginBottom: "20px",
-        background: highlight
-          ? "#fffde7"
-          : "#fafafa",
-        textAlign: "center",
-      }}
+      className={`sd-weekly-mvp-card ${
+        highlight
+          ? "sd-weekly-mvp-card--highlight"
+          : ""
+      }`}
     >
-      <h3
-        style={{
-          margin: "0 0 12px",
-        }}
-      >
-        🏆 Week {week} MVP
+      <h3 className="sd-weekly-mvp-card__title">
+        <span
+          className="sd-weekly-mvp-card__trophy"
+          aria-hidden="true"
+        >
+          🏆
+        </span>{" "}
+        Week {week}{" "}
+        {isCoMvp ? "Co-MVPs" : "MVP"}
       </h3>
 
-      <p
-        style={{
-          margin: "0 0 6px",
-          fontWeight: "bold",
-          fontSize: "1.1rem",
-        }}
-      >
-        {username}
+      <p className="sd-weekly-mvp-card__username">
+        {resolvedNames}
       </p>
 
-      <p
-        style={{
-          margin: 0,
-          color: "#444",
-        }}
-      >
+      <p className="sd-weekly-mvp-card__points">
         {points} Points
       </p>
     </div>

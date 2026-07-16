@@ -9,6 +9,42 @@ import {
 } from "firebase/firestore";
 
 import { db } from "../firebase";
+import {
+  resolveRecordEntry,
+} from "../utils/usernameResolver";
+
+const RECORD_FIELDS = [
+  {
+    key: "highestWeeklyScore",
+    label: "Highest Weekly Score",
+    format: (entry) =>
+      `${entry.displayName} — ${entry.points} pts (Week ${entry.week})`,
+  },
+  {
+    key: "mostTotalPoints",
+    label: "Most Total Points",
+    format: (entry) =>
+      `${entry.displayName} — ${entry.points} pts`,
+  },
+  {
+    key: "mostWeeksInFirst",
+    label: "Most Weeks in First",
+    format: (entry) =>
+      `${entry.displayName} — ${entry.weeks} weeks`,
+  },
+  {
+    key: "largestRankJump",
+    label: "Largest Rank Jump",
+    format: (entry) =>
+      `${entry.displayName} — ↑${entry.positions} (Week ${entry.week})`,
+  },
+  {
+    key: "mostWeeklyMVPs",
+    label: "Most Weekly MVPs",
+    format: (entry) =>
+      `${entry.displayName} — ${entry.count}`,
+  },
+];
 
 function RecordRow({
   label,
@@ -59,6 +95,10 @@ export default function LeagueRecords({
 }) {
   const [records, setRecords] =
     useState(null);
+  const [
+    resolvedRecords,
+    setResolvedRecords,
+  ] = useState({});
 
   useEffect(() => {
     const recordsRef = doc(
@@ -91,16 +131,53 @@ export default function LeagueRecords({
       unsubscribe();
   }, [leagueId]);
 
+  useEffect(() => {
+    if (!records) {
+      setResolvedRecords({});
+      return;
+    }
+
+    let cancelled = false;
+
+    const resolveRecords = async () => {
+      const resolved = {};
+
+      await Promise.all(
+        RECORD_FIELDS.map(
+          async ({
+            key,
+          }) => {
+            resolved[key] =
+              await resolveRecordEntry(
+                records[key]
+              );
+          }
+        )
+      );
+
+      if (!cancelled) {
+        setResolvedRecords(
+          resolved
+        );
+      }
+    };
+
+    resolveRecords();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [records]);
+
   if (!records) {
     return null;
   }
 
   const hasRecords =
-    records.highestWeeklyScore ||
-    records.mostTotalPoints ||
-    records.mostWeeksInFirst ||
-    records.largestRankJump ||
-    records.mostWeeklyMVPs;
+    RECORD_FIELDS.some(
+      ({ key }) =>
+        resolvedRecords[key]
+    );
 
   if (!hasRecords) {
     return null;
@@ -124,50 +201,27 @@ export default function LeagueRecords({
         📊 League Records
       </h2>
 
-      <RecordRow
-        label="Highest Weekly Score"
-        value={
-          records.highestWeeklyScore
-            ? `${records.highestWeeklyScore.username} — ${records.highestWeeklyScore.points} pts (Week ${records.highestWeeklyScore.week})`
-            : null
-        }
-      />
-
-      <RecordRow
-        label="Most Total Points"
-        value={
-          records.mostTotalPoints
-            ? `${records.mostTotalPoints.username} — ${records.mostTotalPoints.points} pts`
-            : null
-        }
-      />
-
-      <RecordRow
-        label="Most Weeks in First"
-        value={
-          records.mostWeeksInFirst
-            ? `${records.mostWeeksInFirst.username} — ${records.mostWeeksInFirst.weeks} weeks`
-            : null
-        }
-      />
-
-      <RecordRow
-        label="Largest Rank Jump"
-        value={
-          records.largestRankJump
-            ? `${records.largestRankJump.username} — ↑${records.largestRankJump.positions} (Week ${records.largestRankJump.week})`
-            : null
-        }
-      />
-
-      <RecordRow
-        label="Most Weekly MVPs"
-        value={
-          records.mostWeeklyMVPs
-            ? `${records.mostWeeklyMVPs.username} — ${records.mostWeeklyMVPs.count}`
-            : null
-        }
-      />
+      {RECORD_FIELDS.map(
+        ({
+          key,
+          label,
+          format,
+        }) => (
+          <RecordRow
+            key={key}
+            label={label}
+            value={
+              resolvedRecords[key]
+                ? format(
+                    resolvedRecords[
+                      key
+                    ]
+                  )
+                : null
+            }
+          />
+        )
+      )}
     </div>
   );
 }

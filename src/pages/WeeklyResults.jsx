@@ -1,14 +1,9 @@
 import { useEffect, useState } from "react";
 
-import {
-  collection,
-  getDocs
-} from "firebase/firestore";
-
-import { db } from "../firebase";
-
 import PageNav from "../components/PageNav";
 import SeasonCountdown from "../components/SeasonCountdown";
+import { subscribeScoreDataInvalidated } from "../utils/scoreCache";
+import { fetchAllCollectionDocsFromServer } from "../utils/firestoreServer";
 
 export default function WeeklyResults() {
   const [scores, setScores] =
@@ -19,25 +14,29 @@ export default function WeeklyResults() {
 
   useEffect(() => {
     loadScores();
+
+    return subscribeScoreDataInvalidated(
+      () => {
+        loadScores();
+      }
+    );
   }, []);
 
   const loadScores = async () => {
+    setLoading(true);
+
     try {
-      const snapshot =
-        await getDocs(
-          collection(
-            db,
-            "teamScores"
-          )
+      const docs =
+        await fetchAllCollectionDocsFromServer(
+          "teamScores"
         );
 
-      const data =
-        snapshot.docs.map(
-          (doc) => ({
-            id: doc.id,
-            ...doc.data(),
-          })
-        );
+      const data = docs.map(
+        (scoreDoc) => ({
+          id: scoreDoc.id,
+          ...scoreDoc.data(),
+        })
+      );
 
       data.sort(
         (a, b) =>

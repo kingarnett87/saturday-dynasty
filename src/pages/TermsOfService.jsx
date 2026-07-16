@@ -1,7 +1,27 @@
+import { useEffect, useState } from "react";
+import { onAuthStateChanged } from "firebase/auth";
+
+import { auth } from "../firebase";
 import PageNav from "../components/PageNav";
+import AppShell from "../components/layout/AppShell";
 
 export default function TermsOfService() {
-  return (
+  const [user, setUser] =
+    useState(null);
+
+  useEffect(() => {
+    const unsubscribe =
+      onAuthStateChanged(
+        auth,
+        (currentUser) => {
+          setUser(currentUser);
+        }
+      );
+
+    return unsubscribe;
+  }, []);
+
+  const content = (
     <div
       style={{
         maxWidth: "1000px",
@@ -74,19 +94,19 @@ export default function TermsOfService() {
 
       <ul>
         <li>
-          Basic – Free
+          Basic – $5/year (1 League, 10 Members Per League)
         </li>
 
         <li>
-          Premium – $5/year
+          Premium – $15/year (3 Leagues, 20 Members Per League)
         </li>
 
         <li>
-          Pro – $25/year
+          Pro – $25/year (5 Leagues, 50 Members Per League, Email Invites)
         </li>
 
         <li>
-          Elite – $50/year
+          Elite – $50/year (10 Leagues, Unlimited Members, Public Leagues, Email & Text Invites, 1 Big Challenge League)
         </li>
       </ul>
 
@@ -241,4 +261,14 @@ export default function TermsOfService() {
       </p>
     </div>
   );
+
+  if (user) {
+    return (
+      <AppShell>
+        {content}
+      </AppShell>
+    );
+  }
+
+  return content;
 }

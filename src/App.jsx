@@ -2,6 +2,7 @@ import {
   BrowserRouter as Router,
   Routes,
   Route,
+  Navigate,
 } from "react-router-dom";
 
 import Home from "./pages/Home";
@@ -14,12 +15,19 @@ import Profile from "./pages/Profile";
 
 import CreateLeague from "./pages/CreateLeague";
 import JoinLeague from "./pages/JoinLeague";
+import MyLeagues from "./pages/MyLeagues";
 import PublicLeagues from "./pages/PublicLeagues";
 
-import LeagueDetails from "./pages/LeagueDetails";
+import LeagueLayout from "./components/league/LeagueLayout";
 import TeamSelection from "./pages/TeamSelection";
 import Members from "./pages/Members";
 import Standings from "./pages/Standings";
+import LeagueAnnouncementsPage from "./pages/league/LeagueAnnouncementsPage";
+import LeagueActivityPage from "./pages/league/LeagueActivityPage";
+import LeagueMVPPage from "./pages/league/LeagueMVPPage";
+import LeagueRecordsPage from "./pages/league/LeagueRecordsPage";
+import LeagueHistoryPage from "./pages/league/LeagueHistoryPage";
+import LeagueOverviewPage from "./pages/league/LeagueOverviewPage";
 
 import MyHistory from "./pages/MyHistory";
 import WeeklyResults from "./pages/WeeklyResults";
@@ -33,14 +41,23 @@ import AdminLeagueHistory from "./pages/AdminLeagueHistory";
 import AdminManage from "./pages/AdminManage";
 import AdminFeedback from "./pages/AdminFeedback";
 import AdminOwnerApplications from "./pages/AdminOwnerApplications";
+import AdminUsers from "./pages/AdminUsers";
+import AdminAuditLog from "./pages/AdminAuditLog";
+import AdminReports from "./pages/AdminReports";
+import SuspendedAccount from "./pages/SuspendedAccount";
 
 import OwnerApplication from "./pages/OwnerApplication";
-import OwnerUpgrade from "./pages/OwnerUpgrade";
+import UpgradePlan from "./pages/UpgradePlan";
 import LeagueSettings from "./pages/LeagueSettings";
 
 import TermsOfService from "./pages/TermsOfService";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import RefundPolicy from "./pages/RefundPolicy";
+import OfficialLeagueOnboarding from "./pages/OfficialLeagueOnboarding";
+import ChampionshipPrizesOnboarding from "./pages/ChampionshipPrizesOnboarding";
+import OfficialTeamSelectionRedirect from "./pages/OfficialTeamSelectionRedirect";
+import OfficialScoring from "./pages/OfficialScoring";
+import OfficialFAQ from "./pages/OfficialFAQ";
 
 import ProtectedRoute from "./components/ProtectedRoute";
 
@@ -88,9 +105,64 @@ function App() {
           element={<RefundPolicy />}
         />
 
+        <Route
+          path="/owner-upgrade"
+          element={
+            <Navigate
+              to="/upgrade-plan"
+              replace
+            />
+          }
+        />
+
         {/* =========================
             PROTECTED ROUTES
         ========================= */}
+
+        <Route
+          path="/official/team-selection"
+          element={
+            <ProtectedRoute>
+              <OfficialTeamSelectionRedirect />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/official/onboarding"
+          element={
+            <ProtectedRoute>
+              <OfficialLeagueOnboarding />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/official/championship-prizes"
+          element={
+            <ProtectedRoute>
+              <ChampionshipPrizesOnboarding />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/official/scoring"
+          element={
+            <ProtectedRoute>
+              <OfficialScoring />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/official/faq"
+          element={
+            <ProtectedRoute>
+              <OfficialFAQ />
+            </ProtectedRoute>
+          }
+        />
 
         <Route
           path="/dashboard"
@@ -124,6 +196,15 @@ function App() {
           element={
             <ProtectedRoute>
               <JoinLeague />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/leagues"
+          element={
+            <ProtectedRoute>
+              <MyLeagues />
             </ProtectedRoute>
           }
         />
@@ -174,10 +255,10 @@ function App() {
         />
 
         <Route
-          path="/owner-upgrade"
+          path="/upgrade-plan"
           element={
             <ProtectedRoute>
-              <OwnerUpgrade />
+              <UpgradePlan />
             </ProtectedRoute>
           }
         />
@@ -187,6 +268,42 @@ function App() {
           element={
             <ProtectedRoute>
               <AdminDashboard />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/users"
+          element={
+            <ProtectedRoute>
+              <AdminUsers />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/audit-log"
+          element={
+            <ProtectedRoute>
+              <AdminAuditLog />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/admin/reports"
+          element={
+            <ProtectedRoute>
+              <AdminReports />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/suspended"
+          element={
+            <ProtectedRoute>
+              <SuspendedAccount />
             </ProtectedRoute>
           }
         />
@@ -258,46 +375,55 @@ function App() {
           path="/league/:leagueId"
           element={
             <ProtectedRoute>
-              <LeagueDetails />
+              <LeagueLayout />
             </ProtectedRoute>
           }
-        />
-
-        <Route
-          path="/league/:leagueId/team-selection"
-          element={
-            <ProtectedRoute>
-              <TeamSelection />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/league/:leagueId/members"
-          element={
-            <ProtectedRoute>
-              <Members />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/league/:leagueId/standings"
-          element={
-            <ProtectedRoute>
-              <Standings />
-            </ProtectedRoute>
-          }
-        />
-
-        <Route
-          path="/league/:leagueId/settings"
-          element={
-            <ProtectedRoute>
-              <LeagueSettings />
-            </ProtectedRoute>
-          }
-        />
+        >
+          <Route
+            index
+            element={<Standings />}
+          />
+          <Route
+            path="standings"
+            element={<Standings />}
+          />
+          <Route
+            path="team-selection"
+            element={<TeamSelection />}
+          />
+          <Route
+            path="members"
+            element={<Members />}
+          />
+          <Route
+            path="history"
+            element={<LeagueHistoryPage />}
+          />
+          <Route
+            path="announcements"
+            element={<LeagueAnnouncementsPage />}
+          />
+          <Route
+            path="activity"
+            element={<LeagueActivityPage />}
+          />
+          <Route
+            path="mvp"
+            element={<LeagueMVPPage />}
+          />
+          <Route
+            path="records"
+            element={<LeagueRecordsPage />}
+          />
+          <Route
+            path="settings"
+            element={<LeagueSettings />}
+          />
+          <Route
+            path="overview"
+            element={<LeagueOverviewPage />}
+          />
+        </Route>
 
       </Routes>
     </Router>

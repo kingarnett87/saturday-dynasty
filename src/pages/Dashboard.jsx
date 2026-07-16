@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { signOut } from "firebase/auth";
 import {
   collection,
   getDocs,
@@ -8,21 +7,52 @@ import {
   query,
   orderBy,
   limit,
+  where,
 } from "firebase/firestore";
 
-import { auth, db } from "../firebase";
-import { useNavigate } from "react-router-dom";
+import { onAuthStateChanged } from "firebase/auth";
 
+import { auth, db } from "../firebase";
+import { useNavigate, useLocation } from "react-router-dom";
+
+import AppShell from "../components/layout/AppShell";
 import SeasonCountdown from "../components/SeasonCountdown";
 import RosterLockStatus from "../components/RosterLockStatus";
-import BigChallengeBadge from "../components/BigChallengeBadge";
-import WeeklyMVPCard from "../components/WeeklyMVPCard";
+import Logo from "../components/common/Logo";
+import StadiumHero from "../components/dashboard/StadiumHero";
+import RankLeagueCard from "../components/dashboard/RankLeagueCard";
+import { Button, Card, Badge, SectionHeader } from "../components/ui";
 import { useSystemMode } from "../hooks/useSystemMode";
 import { isSeasonLongLeague } from "../utils/leagueTypes";
+import { isOfficialLeague } from "../utils/officialLeague";
+import { hasConfirmedOfficialPicks } from "../utils/officialLeagueGatekeeper";
 
 import {
-  canCreateLeague
+  canCreateLeague,
+  shouldShowPaywalls,
 } from "../utils/planPermissions";
+import BetaTesterBadge from "../components/common/BetaTesterBadge";
+import PublicLaunchBanner from "../components/dashboard/PublicLaunchBanner";
+import ChampionshipPrizesBanner from "../components/dashboard/ChampionshipPrizesBanner";
+import { isAdminUser } from "../utils/admin";
+import {
+  isUserWeeklyMvpWinner,
+  normalizeWeeklyMvpRecord,
+} from "../utils/weeklyMvp";
+import {
+  isLeagueActive,
+} from "../utils/leagueNameUniqueness";
+import {
+  isUserLeagueMember,
+  normalizeMemberEmail,
+} from "../utils/leagueMembership";
+import UpcomingGamesBoard from "../components/dashboard/UpcomingGamesBoard";
+import MobileOtherLeaguesList from "../components/dashboard/MobileOtherLeaguesList";
+import {
+  ensureOfficialLeagueMembership,
+  getOfficialLeagueMemberPicks,
+  FLAGSHIP_REQUIRED_MESSAGE,
+} from "../utils/flagshipLeague";
 
 function formatPlacement(rank) {
   if (!rank || rank < 1) {
@@ -47,33 +77,125 @@ function formatPlacement(rank) {
   return `${rank}${suffix} Place`;
 }
 
-const leagueCardStyle = {
-  border: "1px solid #ccc",
-  borderRadius: "12px",
-  padding: "20px",
-  margin: "20px auto",
-  maxWidth: "600px",
-};
+async function buildLeagueSummary(
+  league,
+  currentUser
+) {
+  let membersSnapshot = {
+    docs: [],
+  };
+  let memberData = {};
 
-function hasConferencePicks(league) {
-  return (
-    league.secTeam ||
-    league.bigTenTeam ||
-    league.accTeam ||
-    league.big12Team ||
-    league.g5Team
-  );
-}
+  try {
+    membersSnapshot =
+      await getDocs(
+        collection(
+          db,
+          "leagues",
+          league.id,
+          "members"
+        )
+      );
+  } catch (error) {
+    console.warn(
+      "[Dashboard] members collection read failed",
+      {
+        leagueId: league.id,
+        code: error?.code,
+        message: error?.message,
+      }
+    );
+  }
 
-function hasArmyNavyPrediction(league) {
-  return (
-    league.armyScore != null &&
-    league.navyScore != null
+  try {
+    const memberDoc =
+      await getDoc(
+        doc(
+          db,
+          "leagues",
+          league.id,
+          "members",
+          currentUser.uid
+        )
+      );
+
+    memberData = memberDoc.exists()
+      ? memberDoc.data()
+      : {};
+  } catch (error) {
+    console.warn(
+      "[Dashboard] member doc read failed",
+      {
+        leagueId: league.id,
+        path: `leagues/${league.id}/members/${currentUser.uid}`,
+        code: error?.code,
+        message: error?.message,
+      }
+    );
+  }
+
+  const members =
+    membersSnapshot.docs.map(
+      (memberDoc) => ({
+        id: memberDoc.id,
+        totalPoints:
+          memberDoc.data()
+            .totalPoints || 0,
+      })
+    );
+
+  members.sort(
+    (a, b) =>
+      b.totalPoints -
+      a.totalPoints
   );
+
+  const rankIndex =
+    members.findIndex(
+      (member) =>
+        member.id ===
+        currentUser.uid
+    );
+
+  const placement =
+    rankIndex >= 0
+      ? rankIndex + 1
+      : 999;
+
+  return {
+    id: league.id,
+    leagueName:
+      league.leagueName,
+    leagueType:
+      league.leagueType ||
+      "standard",
+    placement,
+    totalPoints:
+      memberData.totalPoints || 0,
+    weeklyMvpCount:
+      memberData.weeklyMvpCount || 0,
+    secTeam:
+      memberData.secTeam || null,
+    bigTenTeam:
+      memberData.bigTenTeam ||
+      null,
+    accTeam:
+      memberData.accTeam || null,
+    big12Team:
+      memberData.big12Team ||
+      null,
+    g5Team:
+      memberData.g5Team || null,
+    armyScore:
+      memberData.armyScore ?? null,
+    navyScore:
+      memberData.navyScore ?? null,
+  };
 }
 
 export default function Dashboard() {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [leagueSummaries,
     setLeagueSummaries] =
@@ -89,145 +211,365 @@ export default function Dashboard() {
   const [userData, setUserData] =
     useState(null);
 
-  useEffect(() => {
-    loadUser();
-    loadLeagues();
-  }, []);
+  const [officialPicks,
+    setOfficialPicks] =
+    useState(null);
 
-  const loadUser = async () => {
+  const [
+    officialPicksLoading,
+    setOfficialPicksLoading,
+  ] = useState(true);
+
+  const [
+    flagshipMessage,
+    setFlagshipMessage,
+  ] = useState(null);
+
+  useEffect(() => {
+    const unsubscribe =
+      onAuthStateChanged(
+        auth,
+        async (currentUser) => {
+          if (currentUser) {
+            await loadUser(currentUser);
+            await Promise.all([
+              loadOfficialPicks(
+                currentUser
+              ),
+              loadLeagues(currentUser),
+            ]);
+          } else {
+            setLeagueSummaries([]);
+            setOfficialPicks(null);
+            setOfficialPicksLoading(
+              false
+            );
+            setLoading(false);
+          }
+        }
+      );
+
+    return () => unsubscribe();
+  }, [location.key]);
+
+  const loadUser = async (
+    currentUser = auth.currentUser
+  ) => {
+    if (!currentUser) {
+      return null;
+    }
+
     try {
       const userDoc = await getDoc(
         doc(
           db,
           "users",
-          auth.currentUser.uid
+          currentUser.uid
         )
       );
 
       if (userDoc.exists()) {
-        setUserData(
-          userDoc.data()
-        );
+        const data = userDoc.data();
+        setUserData(data);
+        return data;
       }
+
+      setUserData(null);
+      return null;
     } catch (error) {
       console.error(error);
+      return null;
     }
   };
 
-  const loadLeagues = async () => {
+  const loadOfficialPicks = async (
+    currentUser = auth.currentUser
+  ) => {
+    if (
+      !currentUser ||
+      isAdminUser(currentUser)
+    ) {
+      setOfficialPicks(null);
+      setOfficialPicksLoading(
+        false
+      );
+      return;
+    }
+
+    setOfficialPicksLoading(true);
+
     try {
-      const snapshot = await getDocs(
-        collection(db, "leagues")
+      const userDoc = await getDoc(
+        doc(
+          db,
+          "users",
+          currentUser.uid
+        )
       );
 
-      const currentEmail =
-        auth.currentUser?.email;
+      const data =
+        userDoc.exists()
+          ? userDoc.data()
+          : null;
 
-      const userLeagues =
-        snapshot.docs
-          .map((doc) => ({
-            id: doc.id,
-            ...doc.data(),
-          }))
-          .filter((league) =>
-            league.members?.includes(
-              currentEmail
-            )
+      if (
+        !hasConfirmedOfficialPicks(
+          data
+        )
+      ) {
+        setOfficialPicks(null);
+        return;
+      }
+
+      const picks =
+        await getOfficialLeagueMemberPicks(
+          {
+            uid: currentUser.uid,
+            email:
+              currentUser.email,
+            officialLeagueId:
+              data?.officialLeagueId,
+          }
+        );
+
+      setOfficialPicks(picks);
+    } catch (error) {
+      console.error(
+        "[Dashboard] official picks load failed",
+        error
+      );
+      setOfficialPicks(null);
+    } finally {
+      setOfficialPicksLoading(
+        false
+      );
+    }
+  };
+
+  const loadLeagues = async (
+    currentUser = auth.currentUser
+  ) => {
+    setLoading(true);
+
+    try {
+      console.log(
+        "[Dashboard] user",
+        currentUser?.email
+      );
+
+      if (!currentUser) {
+        console.warn(
+          "[Dashboard] no authenticated user — skipping league load"
+        );
+        setLeagueSummaries([]);
+        return;
+      }
+
+      if (!isAdminUser(currentUser)) {
+        const membership =
+          await ensureOfficialLeagueMembership(
+            {
+              uid: currentUser.uid,
+              email:
+                currentUser.email,
+            }
           );
 
-      const summaries =
-        await Promise.all(
-          userLeagues.map(
-            async (league) => {
-              const membersSnapshot =
-                await getDocs(
-                  collection(
-                    db,
-                    "leagues",
-                    league.id,
-                    "members"
-                  )
-                );
+        if (membership.message) {
+          if (!isBetaMode) {
+            setFlagshipMessage(
+              membership.message
+            );
+            sessionStorage.setItem(
+              "flagshipMembershipMessage",
+              membership.message
+            );
+          }
+        } else {
+          const storedMessage =
+            sessionStorage.getItem(
+              "flagshipMembershipMessage"
+            );
 
-              const memberDoc =
-                await getDoc(
-                  doc(
-                    db,
-                    "leagues",
-                    league.id,
-                    "members",
-                    auth.currentUser.uid
-                  )
-                );
+          if (storedMessage && !isBetaMode) {
+            setFlagshipMessage(
+              storedMessage
+            );
+          }
+        }
+      }
 
-              const memberData =
-                memberDoc.exists()
-                  ? memberDoc.data()
-                  : {};
-
-              const members =
-                membersSnapshot.docs.map(
-                  (memberDoc) => ({
-                    id: memberDoc.id,
-                    totalPoints:
-                      memberDoc.data()
-                        .totalPoints ||
-                      0,
-                  })
-                );
-
-              members.sort(
-                (a, b) =>
-                  b.totalPoints -
-                  a.totalPoints
-              );
-
-              const rankIndex =
-                members.findIndex(
-                  (member) =>
-                    member.id ===
-                    auth.currentUser
-                      .uid
-                );
-
-              const placement =
-                rankIndex >= 0
-                  ? rankIndex + 1
-                  : 999;
-
-              return {
-                id: league.id,
-                leagueName:
-                  league.leagueName,
-                leagueType:
-                  league.leagueType ||
-                  "standard",
-                placement,
-                secTeam:
-                  memberData.secTeam ||
-                  null,
-                bigTenTeam:
-                  memberData.bigTenTeam ||
-                  null,
-                accTeam:
-                  memberData.accTeam ||
-                  null,
-                big12Team:
-                  memberData.big12Team ||
-                  null,
-                g5Team:
-                  memberData.g5Team ||
-                  null,
-                armyScore:
-                  memberData.armyScore ??
-                  null,
-                navyScore:
-                  memberData.navyScore ??
-                  null,
-              };
-            }
+      const [
+        allLeaguesSnapshot,
+        ownedLeaguesSnapshot,
+      ] = await Promise.all([
+        getDocs(
+          collection(db, "leagues")
+        ),
+        getDocs(
+          query(
+            collection(
+              db,
+              "leagues"
+            ),
+            where(
+              "ownerId",
+              "==",
+              currentUser.uid
+            )
           )
+        ),
+      ]);
+
+      const leagueMap = new Map();
+
+      for (const leagueDoc of allLeaguesSnapshot.docs) {
+        leagueMap.set(
+          leagueDoc.id,
+          {
+            id: leagueDoc.id,
+            ...leagueDoc.data(),
+          }
         );
+      }
+
+      for (const leagueDoc of ownedLeaguesSnapshot.docs) {
+        leagueMap.set(
+          leagueDoc.id,
+          {
+            id: leagueDoc.id,
+            ...leagueDoc.data(),
+          }
+        );
+      }
+
+      const allLeagues = Array.from(
+        leagueMap.values()
+      );
+
+      console.log(
+        "[Dashboard] leagues found",
+        allLeagues.map(
+          (league) => ({
+            id: league.id,
+            leagueName:
+              league.leagueName,
+            owner: league.owner,
+            ownerId:
+              league.ownerId,
+            members:
+              league.members,
+            status:
+              league.status ??
+              null,
+          })
+        )
+      );
+
+      const userLeagues =
+        allLeagues.filter(
+          (league) =>
+            isLeagueActive(league) &&
+            isUserLeagueMember(
+              league,
+              {
+                email:
+                  currentUser.email,
+                uid: currentUser.uid,
+              }
+            )
+        );
+
+      console.log(
+        "[Dashboard] user leagues after filter",
+        userLeagues.length,
+        userLeagues.map(
+          (league) => ({
+            id: league.id,
+            leagueName:
+              league.leagueName,
+            matchedBy: {
+              membersArray:
+                league.members?.some(
+                  (memberEmail) =>
+                    normalizeMemberEmail(
+                      memberEmail
+                    ) ===
+                    normalizeMemberEmail(
+                      currentUser.email
+                    )
+                ),
+              ownerEmail:
+                normalizeMemberEmail(
+                  league.owner
+                ) ===
+                normalizeMemberEmail(
+                  currentUser.email
+                ),
+              ownerId:
+                league.ownerId ===
+                currentUser.uid,
+            },
+          })
+        )
+      );
+
+      if (
+        allLeagues.length > 0 &&
+        userLeagues.length === 0
+      ) {
+        console.warn(
+          "[Dashboard] leagues exist in Firestore but none matched current user",
+          {
+            uid: currentUser.uid,
+            email: currentUser.email,
+          }
+        );
+      }
+
+      const summaries = [];
+
+      for (const league of userLeagues) {
+        try {
+          const summary =
+            await buildLeagueSummary(
+              league,
+              currentUser
+            );
+          summaries.push(summary);
+        } catch (error) {
+          console.error(
+            "[Dashboard] failed to load league summary",
+            {
+              leagueId: league.id,
+              code: error?.code,
+              message:
+                error?.message,
+            },
+            error
+          );
+
+          summaries.push({
+            id: league.id,
+            leagueName:
+              league.leagueName ||
+              "Unknown League",
+            leagueType:
+              league.leagueType ||
+              "standard",
+            placement: 999,
+            totalPoints: 0,
+            weeklyMvpCount: 0,
+            secTeam: null,
+            bigTenTeam: null,
+            accTeam: null,
+            big12Team: null,
+            g5Team: null,
+            armyScore: null,
+            navyScore: null,
+          });
+        }
+      }
 
       summaries.sort(
         (a, b) =>
@@ -268,18 +610,31 @@ export default function Dashboard() {
               }
 
               const mvpData =
-                mvpSnapshot.docs[0].data();
+                normalizeWeeklyMvpRecord(
+                  mvpSnapshot.docs[0].data()
+                );
 
               if (
-                mvpData.memberId ===
-                auth.currentUser.uid
+                isUserWeeklyMvpWinner(
+                  mvpData,
+                  currentUser.uid
+                )
               ) {
                 mvpMap[
                   league.id
                 ] = mvpData;
               }
             } catch (error) {
-              console.error(error);
+              console.error(
+                "[Dashboard] MVP load failed",
+                {
+                  leagueId:
+                    league.id,
+                  code: error?.code,
+                  message:
+                    error?.message,
+                }
+              );
             }
           }
         )
@@ -290,26 +645,29 @@ export default function Dashboard() {
       setLeagueSummaries(
         summaries
       );
+
+      console.log(
+        "[Dashboard] summaries set",
+        summaries.length
+      );
     } catch (error) {
-      console.error(error);
+      console.error(
+        "[Dashboard] loadLeagues failed",
+        {
+          code: error?.code,
+          message: error?.message,
+        },
+        error
+      );
+      setLeagueSummaries([]);
     }
 
     setLoading(false);
   };
 
-  const logout = async () => {
-    try {
-      await signOut(auth);
-
-      navigate("/", { replace: true });
-    } catch (error) {
-      console.error(error);
-    }
-  };
-
-  const isAdmin =
-    auth.currentUser?.email ===
-    "kingarnett87@gmail.com";
+  const isAdmin = isAdminUser(
+    auth.currentUser
+  );
 
   const user = {
     ...userData,
@@ -337,563 +695,413 @@ export default function Dashboard() {
 
   const {
     isBetaMode,
-    currentWeek,
   } = useSystemMode();
 
+  useEffect(() => {
+    if (isBetaMode) {
+      setFlagshipMessage(null);
+      sessionStorage.removeItem(
+        "flagshipMembershipMessage"
+      );
+    }
+  }, [isBetaMode]);
+
+  const bestRank =
+    leagueSummaries.reduce((best, league) => {
+      if (
+        league.placement < 999 &&
+        (best === null || league.placement < best)
+      ) {
+        return league.placement;
+      }
+      return best;
+    }, null);
+
+  const totalPoints = leagueSummaries.reduce(
+    (sum, league) => sum + (league.totalPoints || 0),
+    0
+  );
+
+  const totalMvpAwards =
+    leagueSummaries.reduce(
+      (sum, league) =>
+        sum +
+        (league.weeklyMvpCount || 0),
+      0
+    );
+
+  const hasOfficialIdentity =
+    !isAdmin &&
+    hasConfirmedOfficialPicks(
+      userData
+    );
+
+  const officialLeagueSummary =
+    leagueSummaries.find(
+      (league) =>
+        league.id ===
+        officialPicks?.leagueId
+    ) || null;
+
+  const heroRank =
+    hasOfficialIdentity &&
+    officialLeagueSummary?.placement <
+      999
+      ? officialLeagueSummary.placement
+      : bestRank;
+
+  const heroPoints =
+    hasOfficialIdentity &&
+    officialLeagueSummary
+      ? officialLeagueSummary.totalPoints
+      : totalPoints;
+
+  const otherLeagues =
+    leagueSummaries.filter(
+      (league) =>
+        league.id !==
+          officialPicks?.leagueId &&
+        !isOfficialLeague(league)
+    );
+
   return (
-    <div
-      style={{
-        maxWidth: "1100px",
-        margin: "40px auto",
-        textAlign: "center",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          justifyContent:
-            "space-between",
-          alignItems: "center",
-          marginBottom: "30px",
+    <AppShell>
+      {!isAdmin && (
+        <PublicLaunchBanner
+          userData={userData}
+        />
+      )}
+      <StadiumHero
+        username={userData?.username}
+        uid={auth.currentUser?.uid}
+        totalPoints={heroPoints}
+        bestRank={heroRank}
+        mvpAwards={totalMvpAwards}
+        primaryLeague={
+          officialLeagueSummary ||
+          leagueSummaries[0] ||
+          null
+        }
+        hasOfficialIdentity={
+          hasOfficialIdentity
+        }
+        officialPicks={officialPicks}
+        officialPicksLoading={
+          officialPicksLoading
+        }
+        isAdmin={isAdmin}
+        loading={loading}
+        canCreate={canCreate}
+        onCreateLeague={() =>
+          navigate("/create-league")
+        }
+        onUpgrade={() =>
+          navigate("/upgrade-plan")
+        }
+        onLeagues={() => {
+          console.log(
+            "Leagues button clicked"
+          );
+          navigate("/leagues");
         }}
-      >
-        <h1>
-          🏈 Saturday Dynasty
-        </h1>
-
-        <button
-          onClick={logout}
-          style={{
-            padding:
-              "10px 20px",
-            cursor: "pointer",
-          }}
-        >
-          Logout
-        </button>
-      </div>
-
-      <p>
-        Logged in as:
-        <br />
-        <strong>
-          {
-            auth.currentUser
-              ?.email
+        onLeaderboard={() => {
+          if (officialPicks?.leagueId) {
+            navigate(
+              `/league/${officialPicks.leagueId}`
+            );
+            return;
           }
-        </strong>
-      </p>
 
-      <SeasonCountdown />
-
-      <RosterLockStatus />
-
-      {isBetaMode && (
-        <div
-          style={{
-            background: "#fff8e1",
-            border:
-              "1px solid #f0c040",
-            borderRadius: "10px",
-            padding: "12px",
-            marginBottom: "20px",
-          }}
-        >
-          <strong>
-            Beta Mode
-          </strong>
-          {" · "}
-          Current Week:{" "}
-          {currentWeek || 1}
-        </div>
-      )}
-
-      <div
-        style={{
-          background: "#f5f5f5",
-          padding: "15px",
-          borderRadius: "10px",
-          marginBottom: "20px",
+          if (leagueSummaries.length > 0) {
+            navigate(
+              `/league/${leagueSummaries[0].id}`
+            );
+          } else {
+            navigate("/join-league");
+          }
         }}
-      >
-        <h3>
-          🏆 2026 Season Information
-        </h3>
+        onProfile={() =>
+          navigate("/profile")
+        }
+        onAdminManage={() =>
+          navigate("/admin-dashboard")
+        }
+      />
 
-        <p>
-          Season Opens:
-          <strong>
-            {" "}
-            August 29, 2026
-          </strong>
-        </p>
-
-        <p>
-          Select 5 Teams:
-          SEC • Big Ten • ACC •
-          Big 12 • Group of 5
-        </p>
-
-        <p>
-          Army vs Navy Score
-          Prediction serves as
-          the season tiebreaker.
-        </p>
+      <div className="sd-dashboard-mobile-only sd-dashboard-mobile-below">
+        <MobileOtherLeaguesList
+          leagues={otherLeagues}
+          loading={loading}
+          onOpenLeague={(leagueId) =>
+            navigate(
+              `/league/${leagueId}`
+            )
+          }
+        />
+        {!isAdmin && (
+          <UpcomingGamesBoard
+            officialPicks={officialPicks}
+            compact
+          />
+        )}
+        <SeasonCountdown compact />
+        {!isAdmin && (
+        <article className="sd-m-dash-card sd-m-dash-card--season">
+          <p className="sd-m-dash-card__title">
+            🏆 2026 Season
+          </p>
+          <p className="sd-m-dash-card__meta">
+            5 teams · Max 20 pts/week · Army/Navy
+            tiebreaker
+          </p>
+        </article>
+        )}
+        {!isAdmin && (
+          <ChampionshipPrizesBanner />
+        )}
       </div>
 
-      {isLeagueOwner &&
-        !isAdmin && (
-        <p>
-          👑 Approved League
-          Owner
-        </p>
-      )}
+      <div className="sd-stadium-panel sd-stack sd-stack--lg sd-dashboard-desktop-only">
+        <SeasonCountdown />
+        <RosterLockStatus />
 
-      <br />
+        {flagshipMessage &&
+          !isBetaMode && (
+          <div className="sd-alert sd-alert--warning">
+            {flagshipMessage}
+          </div>
+        )}
 
-      <div
-        style={{
-          display: "flex",
-          justifyContent:
-            "center",
-          gap: "15px",
-          flexWrap: "wrap",
-        }}
-      >
-        {!isApprovedOwner &&
-          !isAdmin && (
-            <button
+        {!isAdmin && (
+        <Card title="🏆 2026 Season Information">
+          <p className="sd-text">
+            Season Opens:{" "}
+            <strong>August 29, 2026</strong>
+          </p>
+          <p className="sd-text">
+            Select 5 Teams: SEC · Big Ten · ACC · Big 12 · Group of 5
+          </p>
+          <p className="sd-text sd-text--muted">
+            Army vs Navy score prediction serves as the season tiebreaker.
+          </p>
+          <p className="sd-text sd-text--muted sd-text--sm">
+            Maximum 4 points per team · Maximum 20 points per player per week
+          </p>
+        </Card>
+        )}
+
+        {!isAdmin && (
+          <ChampionshipPrizesBanner />
+        )}
+
+        {isBetaMode && !isAdmin && (
+          <BetaTesterBadge />
+        )}
+
+        {isLeagueOwner && !isAdmin && !isBetaMode && (
+          <Badge variant="gold">
+            👑 Approved League Owner
+          </Badge>
+        )}
+
+        <div className="sd-action-bar">
+          {!isApprovedOwner &&
+            !isAdmin &&
+            shouldShowPaywalls() && (
+            <Button
+              variant="gold"
               onClick={() =>
-                navigate(
-                  "/owner-application"
-                )
+                navigate("/owner-application")
               }
-              style={{
-                padding:
-                  "12px 24px",
-              }}
             >
-              👑 Apply To Become
-              League Owner
-            </button>
+              👑 Apply To Become League Owner
+            </Button>
           )}
 
-        {isApprovedOwner &&
-          !isAdmin && (
-            <div
-              style={{
-                border:
-                  "1px solid #ccc",
-                borderRadius:
-                  "12px",
-                padding:
-                  "20px",
-                minWidth:
-                  "260px",
-              }}
+          {isApprovedOwner &&
+            !isAdmin &&
+            shouldShowPaywalls() && (
+            <Card
+              title="Manage Owner Plan"
+              style={{ minWidth: "260px" }}
             >
-              <h3
-                style={{
-                  margin:
-                    "0 0 10px",
-                }}
-              >
-                Manage Owner Plan
-              </h3>
-
-              <p
-                style={{
-                  margin:
-                    "0 0 15px",
-                }}
-              >
-                Current Plan:{" "}
-                {ownerPlan}
+              <p className="sd-text">
+                Current Plan: <strong>{ownerPlan}</strong>
               </p>
-
-              <button
+              <Button
+                variant="primary"
                 onClick={() =>
-                  navigate(
-                    "/owner-upgrade"
-                  )
+                  navigate("/upgrade-plan")
                 }
-                style={{
-                  padding:
-                    "12px 24px",
-                }}
               >
                 Upgrade Plan
-              </button>
+              </Button>
+            </Card>
+          )}
+
+          {isAdmin && (
+            <Button
+              variant="gold"
+              onClick={() =>
+                navigate("/create-league")
+              }
+            >
+              ➕ Create Admin League
+            </Button>
+          )}
+
+          {canCreate && !isAdmin && (
+            <Button
+              variant="primary"
+              onClick={() =>
+                navigate("/create-league")
+              }
+            >
+              ➕ Create League
+            </Button>
+          )}
+
+          {!isAdmin && (
+            <Button
+              variant="secondary"
+              onClick={() =>
+                navigate("/join-league")
+              }
+            >
+              🤝 Join League
+            </Button>
+          )}
+
+          {!isAdmin && (
+            <Button
+              variant="secondary"
+              onClick={() =>
+                navigate("/history")
+              }
+            >
+              📈 My History
+            </Button>
+          )}
+
+          {!isAdmin && (
+            <Button
+              variant="ghost"
+              onClick={() =>
+                navigate("/feedback")
+              }
+            >
+              💬 Submit Feedback
+            </Button>
+          )}
+
+          {isAdmin && (
+            <Button
+              variant="secondary"
+              onClick={() =>
+                navigate("/admin/feedback")
+              }
+            >
+              📋 Feedback Queue
+            </Button>
+          )}
+
+          {isAdmin && (
+            <>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  navigate("/admin-scoring")
+                }
+              >
+                📊 Admin Scoring
+              </Button>
+              <Button
+                variant="gold"
+                onClick={() =>
+                  navigate("/admin-dashboard")
+                }
+              >
+                👑 Admin Dashboard
+              </Button>
+            </>
+          )}
+        </div>
+
+        <hr className="sd-divider" />
+
+        <section id="dashboard-leagues">
+          <SectionHeader
+            title="My Leagues"
+            subtitle="Tap a league to view standings and activity"
+            badge={
+              <Badge variant="navy">
+                {leagueSummaries.length} league
+                {leagueSummaries.length !== 1 ? "s" : ""}
+              </Badge>
+            }
+            delay={0.05}
+          />
+
+          {loading && (
+            <div className="sd-section-loading">
+              <Logo
+                size="inline"
+                loading
+              />
+              <p className="sd-text sd-text--muted sd-text--sm">
+                Loading leagues...
+              </p>
             </div>
           )}
 
-        {canCreate &&
-          !isAdmin && (
-          <button
-            onClick={() =>
-              navigate(
-                "/create-league"
-              )
-            }
-            style={{
-              padding:
-                "12px 24px",
-            }}
-          >
-            ➕ Create League
-          </button>
-        )}
-
-        {!isAdmin && (
-          <button
-            onClick={() =>
-              navigate(
-                "/join-league"
-              )
-            }
-            style={{
-              padding:
-                "12px 24px",
-            }}
-          >
-            🤝 Join League
-          </button>
-        )}
-
-        {!isAdmin && (
-          <button
-            onClick={() =>
-              navigate(
-                "/history"
-              )
-            }
-            style={{
-              padding:
-                "12px 24px",
-            }}
-          >
-            📈 My History
-          </button>
-        )}
-
-        {!isAdmin && (
-          <button
-            onClick={() =>
-              navigate(
-                "/feedback"
-              )
-            }
-            style={{
-              padding:
-                "12px 24px",
-            }}
-          >
-            💬 Submit Feedback
-          </button>
-        )}
-
-        {isAdmin && (
-          <button
-            onClick={() =>
-              navigate(
-                "/admin/feedback"
-              )
-            }
-            style={{
-              padding:
-                "12px 24px",
-            }}
-          >
-            📋 Feedback Queue
-          </button>
-        )}
-
-        {isAdmin && (
-          <>
-            <button
-              onClick={() =>
-                navigate(
-                  "/admin-scoring"
-                )
-              }
-              style={{
-                padding:
-                  "12px 24px",
-              }}
-            >
-              📊 Admin Scoring
-            </button>
-
-            <button
-              onClick={() =>
-                navigate(
-                  "/admin-dashboard"
-                )
-              }
-              style={{
-                padding:
-                  "12px 24px",
-              }}
-            >
-              👑 Admin Dashboard
-            </button>
-          </>
-        )}
-      </div>
-
-      <hr
-        style={{
-          margin: "30px 0",
-        }}
-      />
-
-      <h2>
-        Current Picks
-      </h2>
-
-      {loading && (
-        <p>
-          Loading picks...
-        </p>
-      )}
-
-      {!loading &&
-        leagueSummaries.length ===
-          0 && (
-          <p>
-            Join a league to see
-            your picks here.
-          </p>
-        )}
-
-      {!loading &&
-        leagueSummaries.map(
-          (league) => {
-            const hasPicks =
-              hasConferencePicks(
-                league
-              );
-            const hasTiebreaker =
-              hasArmyNavyPrediction(
-                league
-              );
-
-            return (
-              <div
-                key={`picks-${league.id}`}
-                style={{
-                  ...leagueCardStyle,
-                  textAlign: "left",
-                }}
-              >
-                <h3
+          {!loading &&
+            leagueSummaries.length === 0 && (
+              <Card>
+                <p className="sd-text">
+                  You have not joined any leagues yet.
+                </p>
+                <p className="sd-text sd-text--muted">
+                  Join a league with a league code.
+                </p>
+                <Button
+                  variant="primary"
+                  onClick={() =>
+                    navigate("/join-league")
+                  }
                   style={{
-                    marginTop: 0,
+                    marginTop: "var(--sd-space-md)",
                   }}
                 >
-                  {
-                    league.leagueName
-                  }
-                </h3>
+                  Join a League
+                </Button>
+              </Card>
+            )}
 
-                {isSeasonLongLeague(
+          <div className="sd-grid sd-grid--2">
+            {leagueSummaries.map((league, index) => (
+              <RankLeagueCard
+                key={league.id}
+                league={league}
+                index={index}
+                placementLabel={formatPlacement(
+                  league.placement
+                )}
+                showBigChallenge={isSeasonLongLeague(
                   league
-                ) && (
-                  <BigChallengeBadge />
                 )}
-
-                {!hasPicks &&
-                !hasTiebreaker ? (
-                  <p
-                    style={{
-                      margin: 0,
-                    }}
-                  >
-                    No selections
-                    made
-                  </p>
-                ) : (
-                  <>
-                    <p
-                      style={{
-                        margin:
-                          "0 0 6px",
-                      }}
-                    >
-                      <strong>
-                        SEC:
-                      </strong>{" "}
-                      {league.secTeam ||
-                        "—"}
-                    </p>
-                    <p
-                      style={{
-                        margin:
-                          "0 0 6px",
-                      }}
-                    >
-                      <strong>
-                        Big Ten:
-                      </strong>{" "}
-                      {league.bigTenTeam ||
-                        "—"}
-                    </p>
-                    <p
-                      style={{
-                        margin:
-                          "0 0 6px",
-                      }}
-                    >
-                      <strong>
-                        ACC:
-                      </strong>{" "}
-                      {league.accTeam ||
-                        "—"}
-                    </p>
-                    <p
-                      style={{
-                        margin:
-                          "0 0 6px",
-                      }}
-                    >
-                      <strong>
-                        Big 12:
-                      </strong>{" "}
-                      {league.big12Team ||
-                        "—"}
-                    </p>
-                    <p
-                      style={{
-                        margin:
-                          "0 0 6px",
-                      }}
-                    >
-                      <strong>
-                        G5:
-                      </strong>{" "}
-                      {league.g5Team ||
-                        "—"}
-                    </p>
-                    {hasTiebreaker && (
-                      <p
-                        style={{
-                          margin: 0,
-                        }}
-                      >
-                        Army{" "}
-                        {
-                          league.armyScore
-                        }{" "}
-                        - Navy{" "}
-                        {
-                          league.navyScore
-                        }
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
-            );
-          }
-        )}
-
-      <hr
-        style={{
-          margin: "30px 0",
-        }}
-      />
-
-      <h2>
-        My Leagues
-      </h2>
-
-      <p>
-        Total Leagues:{" "}
-        {leagueSummaries.length}
-      </p>
-
-      {loading && (
-        <p>
-          Loading Leagues...
-        </p>
-      )}
-
-      {!loading &&
-        leagueSummaries.length ===
-          0 && (
-          <div>
-            <p>
-              You have not joined
-              any leagues yet.
-            </p>
-
-            <p>
-              Join a league with a
-              league code.
-            </p>
-          </div>
-        )}
-
-      {leagueSummaries.map(
-        (league) => (
-          <div
-            key={league.id}
-            style={leagueCardStyle}
-          >
-            <h3
-              onClick={() =>
-                navigate(
-                  `/league/${league.id}`
-                )
-              }
-              style={{
-                margin: "0 0 8px",
-                cursor:
-                  "pointer",
-              }}
-            >
-              {
-                league.leagueName
-              }
-            </h3>
-
-            {isSeasonLongLeague(
-              league
-            ) && (
-              <BigChallengeBadge />
-            )}
-
-            {leagueMVPs[
-              league.id
-            ] && (
-              <WeeklyMVPCard
-                week={
-                  leagueMVPs[
-                    league.id
-                  ].week
+                mvpData={
+                  leagueMVPs[league.id]
                 }
-                username="You"
-                points={
-                  leagueMVPs[
-                    league.id
-                  ].points
+                onOpen={() =>
+                  navigate(
+                    `/league/${league.id}`
+                  )
                 }
-                highlight
               />
-            )}
-
-            <p
-              style={{
-                margin: 0,
-              }}
-            >
-              {formatPlacement(
-                league.placement
-              )}
-            </p>
+            ))}
           </div>
-        )
-      )}
-    </div>
+        </section>
+      </div>
+    </AppShell>
   );
 }

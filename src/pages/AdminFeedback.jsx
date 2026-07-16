@@ -3,11 +3,13 @@ import { Navigate } from "react-router-dom";
 import { auth } from "../firebase";
 import PageNav from "../components/PageNav";
 import AdminFeedbackQueue from "../components/AdminFeedbackQueue";
+import { isAdminUser } from "../utils/admin";
 
 export default function AdminFeedback() {
   if (
-    auth.currentUser?.email !==
-    "kingarnett87@gmail.com"
+    !isAdminUser(
+      auth.currentUser
+    )
   ) {
     return (
       <Navigate

@@ -1,35 +1,42 @@
 import { useNavigate } from "react-router-dom";
+import Button from "./ui/Button";
 
-export default function PageNav() {
+export default function PageNav({
+  showBack = true,
+  showDashboard = true,
+}) {
   const navigate = useNavigate();
 
   return (
     <div
+      className="sd-row sd-row--between"
       style={{
-        display: "flex",
-        justifyContent: "space-between",
-        marginBottom: "20px",
+        marginBottom: "var(--sd-space-lg)",
       }}
     >
-      <button
-        onClick={() => navigate(-1)}
-        style={{
-          padding: "10px 20px",
-          cursor: "pointer",
-        }}
-      >
-        ← Back
-      </button>
+      {showBack ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => navigate(-1)}
+        >
+          ← Back
+        </Button>
+      ) : (
+        <span />
+      )}
 
-      <button
-        onClick={() => navigate("/dashboard")}
-        style={{
-          padding: "10px 20px",
-          cursor: "pointer",
-        }}
-      >
-        🏠 Dashboard
-      </button>
+      {showDashboard && (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() =>
+            navigate("/dashboard")
+          }
+        >
+          🏠 Dashboard
+        </Button>
+      )}
     </div>
   );
 }

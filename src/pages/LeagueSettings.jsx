@@ -14,11 +14,20 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
-import PageNav from "../components/PageNav";
+import { isAdminUser } from "../utils/admin";
 import {
   isPaidEntryLeague,
   isSeasonLongLeague,
 } from "../utils/leagueTypes";
+import {
+  buildLeagueNameFields,
+  assertLeagueNameAvailable,
+} from "../utils/leagueNameUniqueness";
+import { isOfficialLeague } from "../utils/officialLeague";
+import LeagueNameField from "../components/LeagueNameField";
+import {
+  isLeagueSuspended,
+} from "../utils/leagueModeration";
 
 export default function LeagueSettings() {
   const { leagueId } = useParams();
@@ -110,6 +119,9 @@ export default function LeagueSettings() {
     league.owner ===
     auth.currentUser?.email;
 
+  const leagueSuspended =
+    isLeagueSuspended(league);
+
   if (!isOwner) {
     return (
       <div
@@ -132,12 +144,35 @@ export default function LeagueSettings() {
     league.members?.length || 0;
 
   const renameLeague = async () => {
+    if (leagueSuspended) {
+      setMessage(
+        "League management is disabled while suspended."
+      );
+      return;
+    }
+
     try {
+      const nameValidationOptions =
+        {
+          bypassReservedNames:
+            isAdminUser(
+              auth.currentUser
+            ),
+        };
+
+      const trimmedName =
+        await assertLeagueNameAvailable(
+          leagueName,
+          leagueId,
+          nameValidationOptions
+        );
+
       await updateDoc(
         doc(db, "leagues", leagueId),
-        {
-          leagueName,
-        }
+        buildLeagueNameFields(
+          trimmedName,
+          nameValidationOptions
+        )
       );
 
       setMessage(
@@ -151,6 +186,13 @@ export default function LeagueSettings() {
 
   const requestDeletion =
     async () => {
+      if (leagueSuspended) {
+        setMessage(
+          "League management is disabled while suspended."
+        );
+        return;
+      }
+
       if (!deleteReason.trim()) {
         setMessage(
           "Deletion reason is required."
@@ -205,18 +247,17 @@ export default function LeagueSettings() {
     };
 
   return (
-    <div
-      style={{
-        maxWidth: "900px",
-        margin: "40px auto",
-        textAlign: "center",
-      }}
-    >
-      <PageNav />
-
-      <h1>
+    <div className="sd-stadium-panel sd-stack sd-stack--lg">
+      <h1 className="sd-heading sd-heading--lg">
         ⚙️ League Settings
       </h1>
+
+      {leagueSuspended && (
+        <div className="sd-alert sd-alert--warning">
+          This league is currently suspended pending review.
+          Owner management actions are disabled.
+        </div>
+      )}
 
       <h2>
         {league.leagueName}
@@ -267,18 +308,15 @@ export default function LeagueSettings() {
         Rename League
       </h2>
 
-      <input
-        type="text"
+      <LeagueNameField
+        id="rename-league-name"
         value={leagueName}
-        onChange={(e) =>
+        onChange={(event) =>
           setLeagueName(
-            e.target.value
+            event.target.value
           )
         }
-        style={{
-          width: "300px",
-          padding: "10px",
-        }}
+        disabled={leagueSuspended}
       />
 
       <br />
@@ -286,6 +324,7 @@ export default function LeagueSettings() {
 
       <button
         onClick={renameLeague}
+        disabled={leagueSuspended}
       >
         Save League Name
       </button>
@@ -330,16 +369,15 @@ export default function LeagueSettings() {
         </div>
       )}
 
-      {league.isAdminLeague ? (
+      {isOfficialLeague(league) ? (
         <p
           style={{
             color: "red",
             fontWeight: "bold",
           }}
         >
-          Official Saturday
-          Dynasty leagues cannot
-          be deleted.
+          Official Saturday Dynasty
+          leagues cannot be deleted.
         </p>
       ) : memberCount >= 10 ? (
         <p

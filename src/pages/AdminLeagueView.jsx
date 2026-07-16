@@ -1,23 +1,81 @@
 import {
   useEffect,
-  useState
+  useState,
 } from "react";
 
 import {
   useNavigate,
   useParams,
-  Navigate
+  Navigate,
+  Link,
 } from "react-router-dom";
 
 import {
   doc,
-  getDoc
+  getDoc,
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
 import PageNav from "../components/PageNav";
+import Logo from "../components/common/Logo";
 import LeagueAnnouncements from "../components/LeagueAnnouncements";
-import { isAdminUser } from "../utils/planPermissions";
+import LeagueReviewPanel from "../components/admin/LeagueReviewPanel";
+import {
+  Badge,
+  Button,
+} from "../components/ui";
+import OfficialLeagueBadge from "../components/OfficialLeagueBadge";
+import { isAdminUser } from "../utils/admin";
+import { isOfficialLeague } from "../utils/officialLeague";
+import {
+  fetchOwnerUsername,
+  formatLeagueCreatedDate,
+  formatLeagueTypeLabel,
+  getLeagueModerationStatus,
+  LEAGUE_STATUS_DELETED,
+} from "../utils/leagueModeration";
+import {
+  getLeagueStatusBadge,
+} from "../utils/leagueModerationUi";
+
+const ADMIN_VIEW_LINKS = [
+  {
+    id: "standings",
+    label: "🏆 Standings",
+    path: (leagueId) =>
+      `/league/${leagueId}/standings?adminView=1`,
+  },
+  {
+    id: "members",
+    label: "👥 Members & Picks",
+    path: (leagueId) =>
+      `/league/${leagueId}/members?adminView=1`,
+  },
+  {
+    id: "history",
+    label: "📈 League History",
+    path: (leagueId) =>
+      `/admin/league/${leagueId}/history`,
+  },
+  {
+    id: "activity",
+    label: "🔥 Activity",
+    path: (leagueId) =>
+      `/league/${leagueId}/activity?adminView=1`,
+  },
+  {
+    id: "announcements",
+    label: "💬 Announcements",
+    path: (leagueId) =>
+      `/league/${leagueId}/announcements?adminView=1`,
+  },
+  {
+    id: "mvp",
+    label: "🏅 MVP",
+    path: (leagueId) =>
+      `/league/${leagueId}/mvp?adminView=1`,
+  },
+];
 
 export default function AdminLeagueView() {
   const { leagueId } = useParams();
@@ -25,8 +83,14 @@ export default function AdminLeagueView() {
 
   const [league, setLeague] =
     useState(null);
+  const [ownerUsername,
+    setOwnerUsername] =
+    useState("");
   const [loading, setLoading] =
     useState(true);
+  const [showReview,
+    setShowReview] =
+    useState(false);
 
   const isAdmin = isAdminUser(
     auth.currentUser
@@ -37,6 +101,8 @@ export default function AdminLeagueView() {
   }, [leagueId]);
 
   const loadLeague = async () => {
+    setLoading(true);
+
     try {
       const leagueSnap = await getDoc(
         doc(
@@ -47,16 +113,39 @@ export default function AdminLeagueView() {
       );
 
       if (leagueSnap.exists()) {
-        setLeague({
+        const leagueData = {
           id: leagueSnap.id,
           ...leagueSnap.data(),
-        });
+        };
+
+        setLeague(leagueData);
+
+        const username =
+          await fetchOwnerUsername(
+            leagueData
+          );
+
+        setOwnerUsername(username);
+      } else {
+        setLeague(null);
       }
     } catch (error) {
       console.error(error);
+      setLeague(null);
     }
 
     setLoading(false);
+  };
+
+  const handleLeagueUpdated = (
+    deletedLeagueId
+  ) => {
+    if (deletedLeagueId) {
+      navigate("/admin/manage");
+      return;
+    }
+
+    loadLeague();
   };
 
   if (!isAdmin) {
@@ -70,163 +159,218 @@ export default function AdminLeagueView() {
 
   if (loading) {
     return (
-      <div
-        style={{
-          textAlign: "center",
-          marginTop: "50px",
-        }}
-      >
+      <div className="sd-moderation-page">
         <PageNav />
-        <p>Loading league...</p>
+        <p className="sd-text sd-text--muted">
+          Loading league...
+        </p>
       </div>
     );
   }
 
   if (!league) {
     return (
-      <div
-        style={{
-          textAlign: "center",
-          marginTop: "50px",
-        }}
-      >
+      <div className="sd-moderation-page">
         <PageNav />
-        <h2>League Not Found</h2>
+        <div className="sd-moderation-empty sd-stadium-panel">
+          <h2>League Not Found</h2>
+          <Button
+            variant="secondary"
+            onClick={() =>
+              navigate("/admin/manage")
+            }
+          >
+            ← League Moderation Center
+          </Button>
+        </div>
       </div>
     );
   }
 
+  const statusBadge =
+    getLeagueStatusBadge(league);
+  const isDeleted =
+    getLeagueModerationStatus(
+      league
+    ) === LEAGUE_STATUS_DELETED;
+
   return (
-    <div
-      style={{
-        maxWidth: "1000px",
-        margin: "40px auto",
-        textAlign: "center",
-      }}
-    >
+    <div className="sd-moderation-page">
       <PageNav />
 
-      <div
-        style={{
-          background: "#e8f4fd",
-          border:
-            "1px solid #90caf9",
-          borderRadius: "12px",
-          padding: "16px",
-          marginBottom: "24px",
-        }}
-      >
-        <h2
-          style={{
-            margin: "0 0 8px",
-          }}
-        >
-          👀 Admin League Viewer
-        </h2>
-
-        <p
-          style={{
-            margin: 0,
-            color: "#444",
-          }}
-        >
-          Read-only access. You are
-          not added as a league
-          member.
-        </p>
+      <div className="sd-page-brand">
+        <Logo size="page" glow />
+        <div>
+          <h1 className="sd-page-brand__title">
+            Admin League View
+          </h1>
+          <p className="sd-page-brand__subtitle">
+            Read-only league hub connected to the
+            League Moderation Center.
+          </p>
+        </div>
       </div>
 
-      <h1>
-        🏈 {league.leagueName}
-      </h1>
+      <div className="sd-admin-league-hub sd-stadium-panel">
+        <div className="sd-admin-league-hub__header">
+          <div>
+            <h2 className="sd-admin-league-hub__title">
+              🏈{" "}
+              <span>{league.leagueName}</span>
+              {isOfficialLeague(league) && (
+                <>
+                  {" "}
+                  <OfficialLeagueBadge />
+                </>
+              )}
+            </h2>
+            <p className="sd-text sd-text--muted sd-text--sm">
+              League ID: {leagueId}
+            </p>
+          </div>
+          <Badge
+            variant={statusBadge.variant}
+          >
+            {statusBadge.label}
+          </Badge>
+        </div>
 
-      <p>
-        <strong>Owner:</strong>{" "}
-        {league.owner}
-      </p>
+        <div className="sd-moderation-info-grid">
+          <div>
+            <span className="sd-moderation-info-grid__label">
+              Owner
+            </span>
+            <strong>
+              {ownerUsername || "Unknown"}
+            </strong>
+            <p className="sd-text sd-text--muted sd-text--sm">
+              {league.owner}
+            </p>
+          </div>
+          <div>
+            <span className="sd-moderation-info-grid__label">
+              Code
+            </span>
+            <strong>
+              {league.leagueCode || "—"}
+            </strong>
+          </div>
+          <div>
+            <span className="sd-moderation-info-grid__label">
+              Members
+            </span>
+            <strong>
+              {league.members?.length || 0}
+            </strong>
+          </div>
+          <div>
+            <span className="sd-moderation-info-grid__label">
+              Type
+            </span>
+            <strong>
+              {formatLeagueTypeLabel(league)}
+            </strong>
+          </div>
+          <div>
+            <span className="sd-moderation-info-grid__label">
+              Created
+            </span>
+            <strong>
+              {formatLeagueCreatedDate(
+                league.createdAt
+              )}
+            </strong>
+          </div>
+        </div>
 
-      <p>
-        <strong>Code:</strong>{" "}
-        {league.leagueCode}
-      </p>
+        {isDeleted && (
+          <p className="sd-alert sd-alert--warning">
+            This league is marked deleted. Browsing
+            may be limited, but moderation history
+            remains available.
+          </p>
+        )}
 
-      <p>
-        <strong>Members:</strong>{" "}
-        {league.members?.length ||
-          0}
-      </p>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            "repeat(auto-fit,minmax(220px,1fr))",
-          gap: "15px",
-          margin:
-            "30px 0",
-        }}
-      >
-        <button
-          onClick={() =>
-            navigate(
-              `/league/${leagueId}/standings?adminView=1`
-            )
-          }
-          style={{
-            padding: "14px 20px",
-            cursor: "pointer",
-          }}
-        >
-          🏆 Standings
-        </button>
-
-        <button
-          onClick={() =>
-            navigate(
-              `/league/${leagueId}/members?adminView=1`
-            )
-          }
-          style={{
-            padding: "14px 20px",
-            cursor: "pointer",
-          }}
-        >
-          👥 Members & Picks
-        </button>
-
-        <button
-          onClick={() =>
-            navigate(
-              `/admin/league/${leagueId}/history`
-            )
-          }
-          style={{
-            padding: "14px 20px",
-            cursor: "pointer",
-          }}
-        >
-          📈 League History
-        </button>
+        <div className="sd-admin-league-hub__actions">
+          <Button
+            variant="gold"
+            onClick={() =>
+              setShowReview(true)
+            }
+          >
+            👀 Review League
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() =>
+              navigate("/admin/manage")
+            }
+          >
+            ← Moderation Center
+          </Button>
+        </div>
       </div>
 
-      <LeagueAnnouncements
-        leagueId={leagueId}
-      />
+      <section className="sd-admin-league-hub__section">
+        <h3 className="sd-moderation-panel__section-title">
+          Browse League (Read-Only)
+        </h3>
+        <div className="sd-admin-league-hub__grid">
+          {ADMIN_VIEW_LINKS.map((link) => (
+            <Button
+              key={link.id}
+              variant="secondary"
+              onClick={() =>
+                navigate(
+                  link.path(leagueId)
+                )
+              }
+              disabled={isDeleted}
+            >
+              {link.label}
+            </Button>
+          ))}
+        </div>
+        {isDeleted && (
+          <p className="sd-text sd-text--muted sd-text--sm">
+            Deleted leagues cannot be browsed in
+            the live league hub.
+          </p>
+        )}
+      </section>
 
-      <button
-        onClick={() =>
-          navigate(
-            "/admin-dashboard"
-          )
-        }
-        style={{
-          marginTop: "30px",
-          padding: "12px 24px",
-          cursor: "pointer",
-        }}
-      >
-        ← Back to Admin Dashboard
-      </button>
+      <section className="sd-admin-league-hub__section">
+        <h3 className="sd-moderation-panel__section-title">
+          Announcements Preview
+        </h3>
+        <LeagueAnnouncements
+          leagueId={leagueId}
+        />
+      </section>
+
+      <div className="sd-admin-league-hub__footer">
+        <Link to="/admin/manage">
+          ← Back to League Moderation Center
+        </Link>
+      </div>
+
+      {showReview && (
+        <LeagueReviewPanel
+          league={league}
+          ownerUsername={
+            ownerUsername || "Unknown"
+          }
+          adminEmail={
+            auth.currentUser?.email
+          }
+          onClose={() =>
+            setShowReview(false)
+          }
+          onUpdated={
+            handleLeagueUpdated
+          }
+        />
+      )}
     </div>
   );
 }

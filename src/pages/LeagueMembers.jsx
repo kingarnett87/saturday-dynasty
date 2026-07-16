@@ -1,12 +1,20 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { collection, getDocs } from "firebase/firestore";
+import {
+  collection,
+  getDocs,
+  doc,
+  getDoc,
+} from "firebase/firestore";
 import { auth, db } from "../firebase";
 
 import {
   canViewTiebreaker,
   hasTiebreakerSubmission
 } from "../utils/tiebreakerPrivacy";
+import {
+  buildMemberDisplayRecord,
+} from "../utils/memberDisplay";
 
 export default function LeagueMembers() {
   const { leagueId } = useParams();
@@ -19,14 +27,27 @@ export default function LeagueMembers() {
 
   const loadMembers = async () => {
     try {
+      const leagueDoc = await getDoc(
+        doc(db, "leagues", leagueId)
+      );
+      const leagueOwner =
+        leagueDoc.data()?.owner;
+
       const snapshot = await getDocs(
         collection(db, "leagues", leagueId, "members")
       );
 
-      const data = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
+      const data = [];
+
+      for (const memberDoc of snapshot.docs) {
+        data.push(
+          await buildMemberDisplayRecord({
+            memberUid: memberDoc.id,
+            memberData: memberDoc.data(),
+            leagueOwnerEmail: leagueOwner,
+          })
+        );
+      }
 
       setMembers(data);
     } catch (error) {
@@ -59,7 +80,7 @@ export default function LeagueMembers() {
               textAlign: "left",
             }}
           >
-            <h2>{member.email}</h2>
+            <h2>{member.username}</h2>
 
             <hr />
 

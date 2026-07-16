@@ -49,11 +49,11 @@ export default function RefundPolicy() {
 
       <ul>
         <li>
-          Basic Plan - Free
+          Basic Plan - $5/year
         </li>
 
         <li>
-          Premium Plan - $5/year
+          Premium Plan - $15/year
         </li>
 
         <li>

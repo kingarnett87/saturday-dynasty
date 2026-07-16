@@ -1,10 +1,45 @@
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
 const { initializeApp } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
+const {
+  getFirestore,
+  FieldValue,
+} = require("firebase-admin/firestore");
+const cors = require("cors");
 
 initializeApp();
 
+const firestore = getFirestore();
+const {
+  runLiveScoreAutomation,
+} = require("./weekAutomation");
+const {
+  createSubscriptionCore,
+  cancelSubscriptionCore,
+  reactivateSubscriptionCore,
+  updatePaymentMethodCore,
+} = require("./squareBilling");
+const {
+  handleSquareWebhook,
+} = require("./squareWebhook");
+const {
+  submitPaidOwnerApplicationCore,
+  approveOwnerApplicationCore,
+  rejectOwnerApplicationCore,
+  requireAdminEmail,
+} = require("./ownerApplicationBilling");
+
 const cfbdApiKey = defineSecret("CFBD_API_KEY");
+const squareAccessToken = defineSecret("SQUARE_ACCESS_TOKEN");
+const squareLocationId = defineSecret("SQUARE_LOCATION_ID");
+const squareWebhookSignatureKey = defineSecret("SQUARE_WEBHOOK_SIGNATURE_KEY");
+const resendApiKey = defineSecret("RESEND_API_KEY");
+const squarePlanBasic = defineSecret("SQUARE_PLAN_BASIC");
+const squarePlanPremium = defineSecret("SQUARE_PLAN_PREMIUM");
+const squarePlanPro = defineSecret("SQUARE_PLAN_PRO");
+const squarePlanElite = defineSecret("SQUARE_PLAN_ELITE");
 
 const ADMIN_EMAIL = "kingarnett87@gmail.com";
 
@@ -198,10 +233,10 @@ function parseYearWeek(data) {
     );
   }
 
-  if (!Number.isInteger(week) || week < 1 || week > 20) {
+  if (!Number.isInteger(week) || week < 0 || week > 20) {
     throw new HttpsError(
       "invalid-argument",
-      "A valid week between 1 and 20 is required."
+      "A valid week between 0 and 20 is required."
     );
   }
 
@@ -216,12 +251,47 @@ function requireAdmin(request) {
     );
   }
 
-  if (request.auth.token.email !== ADMIN_EMAIL) {
+  if (
+    request.auth.token.email?.toLowerCase() !==
+    ADMIN_EMAIL.toLowerCase()
+  ) {
     throw new HttpsError(
       "permission-denied",
       "Admin access is required."
     );
   }
+}
+
+function requireSignedIn(request) {
+  if (!request.auth?.uid) {
+    throw new HttpsError(
+      "unauthenticated",
+      "Authentication is required."
+    );
+  }
+
+  return request.auth.uid;
+}
+
+function withSquareSecrets(handler) {
+  return async (request) => {
+    process.env.SQUARE_ACCESS_TOKEN =
+      squareAccessToken.value();
+    process.env.SQUARE_LOCATION_ID =
+      squareLocationId.value();
+    process.env.RESEND_API_KEY =
+      resendApiKey.value();
+    process.env.SQUARE_PLAN_BASIC =
+      squarePlanBasic.value();
+    process.env.SQUARE_PLAN_PREMIUM =
+      squarePlanPremium.value();
+    process.env.SQUARE_PLAN_PRO =
+      squarePlanPro.value();
+    process.env.SQUARE_PLAN_ELITE =
+      squarePlanElite.value();
+
+    return handler(request);
+  };
 }
 
 async function fetchCfbd(path, params, apiKey) {
@@ -354,40 +424,245 @@ function buildLinesByGameId(lineGames) {
   return linesByGameId;
 }
 
-function buildRankedSchools(pollWeeks, week) {
-  const rankedSchools = new Set();
-
-  const weekEntry =
+function selectPollWeekEntry(pollWeeks, week) {
+  return (
     pollWeeks.find(
       (entry) => entry.week === week
-    ) ?? pollWeeks[0];
+    ) ?? pollWeeks[0]
+  );
+}
 
+function selectPollFromWeekEntry(weekEntry) {
   if (!weekEntry?.polls?.length) {
-    return rankedSchools;
+    return null;
   }
 
-  let selectedPoll = null;
-
   for (const pollName of RANKING_POLL_PRIORITY) {
-    selectedPoll = weekEntry.polls.find(
+    const selectedPoll = weekEntry.polls.find(
       (poll) => poll.poll === pollName
     );
 
     if (selectedPoll) {
-      break;
+      return selectedPoll;
     }
   }
 
-  selectedPoll =
-    selectedPoll ?? weekEntry.polls[0];
+  return weekEntry.polls[0];
+}
 
-  for (const rank of selectedPoll.ranks ?? []) {
+function buildRankedSchools(pollWeeks, week) {
+  const rankedSchools = new Set();
+  const weekEntry = selectPollWeekEntry(
+    pollWeeks,
+    week
+  );
+  const selectedPoll =
+    selectPollFromWeekEntry(weekEntry);
+
+  for (const rank of selectedPoll?.ranks ?? []) {
     if (rank.school) {
       rankedSchools.add(rank.school);
     }
   }
 
   return rankedSchools;
+}
+
+function buildRankingsMap(pollWeeks, week) {
+  const rankings = {};
+  const weekEntry = selectPollWeekEntry(
+    pollWeeks,
+    week
+  );
+  const selectedPoll =
+    selectPollFromWeekEntry(weekEntry);
+
+  for (const rank of selectedPoll?.ranks ?? []) {
+    if (!rank.school || rank.rank == null) {
+      continue;
+    }
+
+    rankings[rank.school] = rank.rank;
+
+    const appName = normalizeTeamName(
+      rank.school
+    );
+
+    if (appName) {
+      rankings[appName] = rank.rank;
+    }
+  }
+
+  return rankings;
+}
+
+function fetchTeams(year, apiKey) {
+  return fetchCfbd(
+    "/teams",
+    { year },
+    apiKey
+  );
+}
+
+function buildLogoMap(teams) {
+  const logos = {};
+
+  for (const team of teams ?? []) {
+    const logo =
+      team.logos?.[0] ?? null;
+
+    if (!team.school || !logo) {
+      continue;
+    }
+
+    logos[team.school] = logo;
+
+    const appName = normalizeTeamName(
+      team.school
+    );
+
+    if (appName) {
+      logos[appName] = logo;
+    }
+  }
+
+  return logos;
+}
+
+function shouldStoreUpcomingGame(
+  game,
+  rankedSchools
+) {
+  if (game.completed) {
+    return false;
+  }
+
+  const homeRanked = rankedSchools.has(
+    game.homeTeam
+  );
+  const awayRanked = rankedSchools.has(
+    game.awayTeam
+  );
+
+  if (homeRanked || awayRanked) {
+    return true;
+  }
+
+  const homeApp = normalizeTeamName(
+    game.homeTeam
+  );
+  const awayApp = normalizeTeamName(
+    game.awayTeam
+  );
+
+  return Boolean(homeApp || awayApp);
+}
+
+function buildUpcomingGamesPayload({
+  games,
+  linesByGameId,
+  rankings,
+  rankedSchools,
+  logos,
+  year,
+  week,
+}) {
+  const upcomingGames = [];
+
+  for (const game of games) {
+    if (
+      !shouldStoreUpcomingGame(
+        game,
+        rankedSchools
+      )
+    ) {
+      continue;
+    }
+
+    const homeTeam =
+      normalizeTeamName(
+        game.homeTeam
+      ) || game.homeTeam;
+    const awayTeam =
+      normalizeTeamName(
+        game.awayTeam
+      ) || game.awayTeam;
+
+    const homeRank =
+      rankings[game.homeTeam] ??
+      rankings[homeTeam] ??
+      null;
+    const awayRank =
+      rankings[game.awayTeam] ??
+      rankings[awayTeam] ??
+      null;
+
+    const hasRankedTeam =
+      homeRank != null ||
+      awayRank != null;
+    const hasDynastyTeam =
+      normalizeTeamName(
+        game.homeTeam
+      ) ||
+      normalizeTeamName(
+        game.awayTeam
+      );
+
+    if (!hasRankedTeam && !hasDynastyTeam) {
+      continue;
+    }
+
+    upcomingGames.push({
+      id: game.id,
+      homeTeam,
+      awayTeam,
+      homeCfbd: game.homeTeam,
+      awayCfbd: game.awayTeam,
+      homeRank,
+      awayRank,
+      kickoff: game.startDate ?? null,
+      spread:
+        linesByGameId.get(game.id) ??
+        null,
+      homeLogo:
+        logos[game.homeTeam] ??
+        logos[homeTeam] ??
+        null,
+      awayLogo:
+        logos[game.awayTeam] ??
+        logos[awayTeam] ??
+        null,
+    });
+  }
+
+  upcomingGames.sort((a, b) => {
+    const aBest = Math.min(
+      a.homeRank ?? 99,
+      a.awayRank ?? 99
+    );
+    const bBest = Math.min(
+      b.homeRank ?? 99,
+      b.awayRank ?? 99
+    );
+
+    if (aBest !== bBest) {
+      return aBest - bBest;
+    }
+
+    return String(a.kickoff).localeCompare(
+      String(b.kickoff)
+    );
+  });
+
+  return {
+    year,
+    week,
+    seasonType: "regular",
+    updatedAt:
+      FieldValue.serverTimestamp(),
+    rankings,
+    games: upcomingGames,
+  };
 }
 
 function calculateDynastyScore({
@@ -580,6 +855,113 @@ function buildDynastyResults(
   return { results, skipped };
 }
 
+function extractArmyNavyResult(games) {
+  for (const game of games) {
+    if (
+      !game?.completed ||
+      game.homePoints == null ||
+      game.awayPoints == null
+    ) {
+      continue;
+    }
+
+    const homeTeam =
+      normalizeTeamName(
+        game.homeTeam
+      );
+    const awayTeam =
+      normalizeTeamName(
+        game.awayTeam
+      );
+
+    if (
+      homeTeam === "Army" &&
+      awayTeam === "Navy"
+    ) {
+      return {
+        armyScore:
+          Number(
+            game.homePoints
+          ),
+        navyScore:
+          Number(
+            game.awayPoints
+          ),
+      };
+    }
+
+    if (
+      homeTeam === "Navy" &&
+      awayTeam === "Army"
+    ) {
+      return {
+        armyScore:
+          Number(
+            game.awayPoints
+          ),
+        navyScore:
+          Number(
+            game.homePoints
+          ),
+      };
+    }
+  }
+
+  return null;
+}
+
+async function importWeekResultsCore(
+  year,
+  week,
+  apiKey
+) {
+  const [games, pollWeeks, linesByGameId] =
+    await Promise.all([
+      fetchGames(year, week, apiKey),
+      fetchRankings(
+        year,
+        week,
+        apiKey
+      ),
+      fetchLinesByGameIdOptional(
+        year,
+        week,
+        apiKey
+      ),
+    ]);
+
+  const rankedSchools =
+    buildRankedSchools(
+      pollWeeks,
+      week
+    );
+
+  const { results, skipped } =
+    buildDynastyResults(
+      games,
+      linesByGameId,
+      rankedSchools,
+      week
+    );
+
+  const armyNavyResult =
+    extractArmyNavyResult(games);
+
+  return {
+    year,
+    week,
+    seasonType: "regular",
+    resultCount: results.length,
+    rankedTeamCount:
+      rankedSchools.size,
+    linesAvailable:
+      linesByGameId.size > 0,
+    results,
+    skipped,
+    armyNavyResult,
+  };
+}
+
 exports.importWeekResults = onCall(
   {
     secrets: [cfbdApiKey],
@@ -602,33 +984,11 @@ exports.importWeekResults = onCall(
       );
     }
 
-    const [games, pollWeeks, linesByGameId] =
-      await Promise.all([
-        fetchGames(year, week, apiKey),
-        fetchRankings(
-          year,
-          week,
-          apiKey
-        ),
-        fetchLinesByGameIdOptional(
-          year,
-          week,
-          apiKey
-        ),
-      ]);
-
-    const rankedSchools =
-      buildRankedSchools(
-        pollWeeks,
-        week
-      );
-
-    const { results, skipped } =
-      buildDynastyResults(
-        games,
-        linesByGameId,
-        rankedSchools,
-        week
+    const payload =
+      await importWeekResultsCore(
+        year,
+        week,
+        apiKey
       );
 
     console.log(
@@ -637,29 +997,1010 @@ exports.importWeekResults = onCall(
         year,
         week,
         importedTeams:
-          results.length,
+          payload.resultCount,
         skippedTeams:
-          skipped.length,
+          payload.skipped.length,
+        rankedTeamCount:
+          payload.rankedTeamCount,
+        linesAvailable:
+          payload.linesAvailable,
+        armyNavyCaptured:
+          payload.armyNavyResult !=
+          null,
+      }
+    );
+
+    return payload;
+  }
+);
+
+exports.refreshUpcomingGames = onCall(
+  {
+    secrets: [cfbdApiKey],
+  },
+  async (request) => {
+    requireAdmin(request);
+
+    const { year, week } = parseYearWeek(
+      request.data
+    );
+
+    const apiKey =
+      cfbdApiKey.value() ||
+      process.env.CFBD_API_KEY;
+
+    if (!apiKey) {
+      throw new HttpsError(
+        "failed-precondition",
+        "CFBD_API_KEY is not configured."
+      );
+    }
+
+    const [
+      games,
+      pollWeeks,
+      linesByGameId,
+      teams,
+    ] = await Promise.all([
+      fetchGames(year, week, apiKey),
+      fetchRankings(
+        year,
+        week,
+        apiKey
+      ),
+      fetchLinesByGameIdOptional(
+        year,
+        week,
+        apiKey
+      ),
+      fetchTeams(year, apiKey),
+    ]);
+
+    const rankedSchools =
+      buildRankedSchools(
+        pollWeeks,
+        week
+      );
+    const rankings = buildRankingsMap(
+      pollWeeks,
+      week
+    );
+    const logos = buildLogoMap(teams);
+
+    const payload = buildUpcomingGamesPayload({
+      games,
+      linesByGameId,
+      rankings,
+      rankedSchools,
+      logos,
+      year,
+      week,
+    });
+
+    await firestore
+      .doc("settings/upcomingGames")
+      .set(payload, { merge: false });
+
+    console.log(
+      "refreshUpcomingGames:",
+      {
+        year,
+        week,
+        gameCount:
+          payload.games.length,
         rankedTeamCount:
           rankedSchools.size,
         linesAvailable:
           linesByGameId.size > 0,
-        linesGameCount:
-          linesByGameId.size,
       }
     );
 
     return {
       year,
       week,
-      seasonType: "regular",
-      resultCount: results.length,
+      gameCount: payload.games.length,
       rankedTeamCount:
         rankedSchools.size,
       linesAvailable:
         linesByGameId.size > 0,
-      results,
-      skipped,
     };
+  }
+);
+
+const PAID_OWNER_PLANS = new Set([
+  "Basic",
+  "Premium",
+  "Pro",
+  "Elite",
+]);
+
+const USERNAME_MIN_LENGTH = 4;
+const USERNAME_MAX_LENGTH = 20;
+const USERNAME_PATTERN = /^[A-Za-z0-9_]{4,20}$/;
+const RESERVED_USERNAME_PREFIXES = [
+  "admin",
+  "official",
+  "support",
+  "commissioner",
+];
+const ADMIN_IMPERSONATION_TERMS = [
+  "kingarnett87",
+  "saturdaydynasty",
+];
+
+const PROFANITY_TERMS = [
+  "fuck",
+  "shit",
+  "bitch",
+  "bastard",
+  "asshole",
+  "cunt",
+  "nigger",
+  "nigga",
+  "faggot",
+  "retard",
+];
+
+function normalizeUsername(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase();
+}
+
+function containsProfanity(value) {
+  const normalized = normalizeUsername(
+    value
+  ).replace(/[^a-z0-9]/g, "");
+
+  return PROFANITY_TERMS.some((term) =>
+    normalized.includes(term)
+  );
+}
+
+function getReservedUsernameError(username) {
+  const normalized =
+    normalizeUsername(username);
+
+  for (const prefix of RESERVED_USERNAME_PREFIXES) {
+    if (
+      normalized === prefix ||
+      normalized.startsWith(prefix)
+    ) {
+      return `Usernames cannot start with "${prefix}".`;
+    }
+  }
+
+  for (const term of ADMIN_IMPERSONATION_TERMS) {
+    if (normalized.includes(term)) {
+      return "This username is reserved and cannot be used.";
+    }
+  }
+
+  return null;
+}
+
+function validateRequestedUsername(
+  requestedUsername
+) {
+  const trimmed = String(
+    requestedUsername || ""
+  ).trim();
+
+  if (trimmed.length < USERNAME_MIN_LENGTH) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Username must be at least 4 characters."
+    );
+  }
+
+  if (trimmed.length > USERNAME_MAX_LENGTH) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Username must be 20 characters or less."
+    );
+  }
+
+  if (!USERNAME_PATTERN.test(trimmed)) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Username may only contain letters, numbers, and underscores."
+    );
+  }
+
+  if (containsProfanity(trimmed)) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Offensive language is not allowed."
+    );
+  }
+
+  const reservedError =
+    getReservedUsernameError(trimmed);
+
+  if (reservedError) {
+    throw new HttpsError(
+      "invalid-argument",
+      reservedError
+    );
+  }
+
+  return trimmed;
+}
+
+function canRequestUsernameChange(ownerPlan) {
+  return PAID_OWNER_PLANS.has(
+    ownerPlan
+  );
+}
+
+async function usernameIsAvailable(
+  requestedUsername,
+  userId
+) {
+  const snapshot = await firestore
+    .collection("users")
+    .where(
+      "username",
+      "==",
+      requestedUsername
+    )
+    .limit(1)
+    .get();
+
+  if (snapshot.empty) {
+    return true;
+  }
+
+  return (
+    snapshot.docs[0].id === userId
+  );
+}
+
+async function userHasPendingRequest(
+  userId
+) {
+  const snapshot = await firestore
+    .collection(
+      "usernameChangeRequests"
+    )
+    .where("userId", "==", userId)
+    .where("status", "==", "pending")
+    .limit(1)
+    .get();
+
+  return !snapshot.empty;
+}
+
+async function propagateUsernameChange(
+  userId,
+  newUsername
+) {
+  const userRef = firestore.doc(
+    `users/${userId}`
+  );
+
+  await userRef.update({
+    username: newUsername,
+    requiresUsernameChange: false,
+    usernameChangeReason:
+      FieldValue.delete(),
+    usernameChangeNotification:
+      "✅ Username Updated Successfully",
+    lastUsernameChangeAt:
+      FieldValue.serverTimestamp(),
+  });
+
+  const leaguesSnapshot =
+    await firestore
+      .collection("leagues")
+      .get();
+
+  let batch = firestore.batch();
+  let batchCount = 0;
+
+  for (const leagueDoc of leaguesSnapshot.docs) {
+    const memberRef = firestore.doc(
+      `leagues/${leagueDoc.id}/members/${userId}`
+    );
+    const memberSnap =
+      await memberRef.get();
+
+    if (memberSnap.exists) {
+      batch.update(memberRef, {
+        username: newUsername,
+      });
+      batchCount += 1;
+    }
+
+    if (batchCount >= 400) {
+      await batch.commit();
+      batch = firestore.batch();
+      batchCount = 0;
+    }
+  }
+
+  if (batchCount > 0) {
+    await batch.commit();
+  }
+}
+
+const USERNAME_CHANGE_ALLOWED_ORIGINS = [
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "https://saturdaydynasty.com",
+  "https://www.saturdaydynasty.com",
+];
+
+const usernameChangeCors = cors({
+  origin(origin, callback) {
+    if (
+      !origin ||
+      USERNAME_CHANGE_ALLOWED_ORIGINS.includes(
+        origin
+      )
+    ) {
+      callback(null, true);
+      return;
+    }
+
+    callback(
+      new Error(
+        "Origin not allowed by CORS."
+      )
+    );
+  },
+  credentials: true,
+});
+
+function sendJsonResponse(
+  res,
+  status,
+  body
+) {
+  res.status(status).json(body);
+}
+
+function sendHttpError(
+  res,
+  status,
+  message
+) {
+  sendJsonResponse(res, status, {
+    error: message,
+  });
+}
+
+function mapHttpsError(error) {
+  if (!(error instanceof HttpsError)) {
+    return {
+      status: error.status || 500,
+      message:
+        error.message ||
+        "Request failed.",
+    };
+  }
+
+  const statusByCode = {
+    unauthenticated: 401,
+    "permission-denied": 403,
+    "not-found": 404,
+    "already-exists": 409,
+    "failed-precondition": 412,
+    "invalid-argument": 400,
+  };
+
+  return {
+    status:
+      statusByCode[error.code] || 400,
+    message: error.message,
+  };
+}
+
+async function verifyHttpAuth(req) {
+  const authHeader =
+    req.headers.authorization || "";
+  const match = authHeader.match(
+    /^Bearer\s+(.+)$/i
+  );
+
+  if (!match) {
+    const error = new HttpsError(
+      "unauthenticated",
+      "Authentication is required."
+    );
+    throw error;
+  }
+
+  try {
+    return await getAuth().verifyIdToken(
+      match[1]
+    );
+  } catch (verifyError) {
+    console.error(verifyError);
+    throw new HttpsError(
+      "unauthenticated",
+      "Invalid authentication token."
+    );
+  }
+}
+
+function requireAdminDecodedToken(
+  decodedToken
+) {
+  if (
+    decodedToken.email?.toLowerCase() !==
+    ADMIN_EMAIL.toLowerCase()
+  ) {
+    throw new HttpsError(
+      "permission-denied",
+      "Admin access is required."
+    );
+  }
+}
+
+function runUsernameChangeHttpHandler(
+  handler
+) {
+  return onRequest(
+    {
+      region: "us-central1",
+      cors: USERNAME_CHANGE_ALLOWED_ORIGINS,
+    },
+    (req, res) => {
+      usernameChangeCors(
+        req,
+        res,
+        async () => {
+          if (req.method === "OPTIONS") {
+            res.status(204).send("");
+            return;
+          }
+
+          if (req.method !== "POST") {
+            sendHttpError(
+              res,
+              405,
+              "Method not allowed."
+            );
+            return;
+          }
+
+          try {
+            await handler(req, res);
+          } catch (error) {
+            console.error(error);
+            const mapped =
+              mapHttpsError(error);
+            sendHttpError(
+              res,
+              mapped.status,
+              mapped.message
+            );
+          }
+        }
+      );
+    }
+  );
+}
+
+async function submitUsernameChangeRequestCore({
+  userId,
+  email,
+  requestedUsername,
+}) {
+  const validatedUsername =
+    validateRequestedUsername(
+      requestedUsername
+    );
+
+  const userRef = firestore.doc(
+    `users/${userId}`
+  );
+  const userSnap = await userRef.get();
+
+  if (!userSnap.exists) {
+    throw new HttpsError(
+      "not-found",
+      "User profile not found."
+    );
+  }
+
+  const userData = userSnap.data();
+  const currentUsername =
+    userData.username || "";
+
+  if (
+    !canRequestUsernameChange(
+      userData.ownerPlan
+    )
+  ) {
+    throw new HttpsError(
+      "permission-denied",
+      "Username changes require a Basic subscription or higher."
+    );
+  }
+
+  if (
+    normalizeUsername(
+      validatedUsername
+    ) ===
+    normalizeUsername(
+      currentUsername
+    )
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Requested username must be different from your current username."
+    );
+  }
+
+  if (
+    await userHasPendingRequest(
+      userId
+    )
+  ) {
+    throw new HttpsError(
+      "failed-precondition",
+      "You already have a pending username change request."
+    );
+  }
+
+  const available =
+    await usernameIsAvailable(
+      validatedUsername,
+      userId
+    );
+
+  if (!available) {
+    throw new HttpsError(
+      "already-exists",
+      "Username already taken."
+    );
+  }
+
+  const requestRef = await firestore
+    .collection(
+      "usernameChangeRequests"
+    )
+    .add({
+      userId,
+      email:
+        email ||
+        userData.email ||
+        "",
+      currentUsername,
+      requestedUsername:
+        validatedUsername,
+      status: "pending",
+      submittedAt:
+        FieldValue.serverTimestamp(),
+      reviewedAt: null,
+      reviewedBy: null,
+      rejectionReason: null,
+    });
+
+  await userRef.update({
+    usernameChangeNotification:
+      "⏳ Awaiting Admin Approval",
+  });
+
+  return {
+    requestId: requestRef.id,
+    status: "pending",
+    message:
+      "Username change request submitted for admin review.",
+  };
+}
+
+async function reviewUsernameChangeRequestCore({
+  requestId,
+  action,
+  rejectionReason,
+  reviewerEmail,
+}) {
+  if (!requestId) {
+    throw new HttpsError(
+      "invalid-argument",
+      "A request ID is required."
+    );
+  }
+
+  if (
+    action !== "approve" &&
+    action !== "reject"
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Action must be approve or reject."
+    );
+  }
+
+  const requestRef = firestore.doc(
+    `usernameChangeRequests/${requestId}`
+  );
+  const requestSnap =
+    await requestRef.get();
+
+  if (!requestSnap.exists) {
+    throw new HttpsError(
+      "not-found",
+      "Username change request not found."
+    );
+  }
+
+  const requestData =
+    requestSnap.data();
+
+  if (
+    requestData.status !== "pending"
+  ) {
+    throw new HttpsError(
+      "failed-precondition",
+      "This request has already been reviewed."
+    );
+  }
+
+  if (action === "reject") {
+    await requestRef.update({
+      status: "rejected",
+      reviewedAt:
+        FieldValue.serverTimestamp(),
+      reviewedBy: reviewerEmail,
+      rejectionReason:
+        rejectionReason ||
+        "Request denied by admin.",
+    });
+
+    await firestore
+      .doc(
+        `users/${requestData.userId}`
+      )
+      .update({
+        usernameChangeNotification:
+          "❌ Username Request Denied",
+      });
+
+    return {
+      requestId,
+      status: "rejected",
+    };
+  }
+
+  const requestedUsername =
+    validateRequestedUsername(
+      requestData.requestedUsername
+    );
+
+  const available =
+    await usernameIsAvailable(
+      requestedUsername,
+      requestData.userId
+    );
+
+  if (!available) {
+    throw new HttpsError(
+      "already-exists",
+      "Requested username is no longer available."
+    );
+  }
+
+  await propagateUsernameChange(
+    requestData.userId,
+    requestedUsername
+  );
+
+  await requestRef.update({
+    status: "approved",
+    reviewedAt:
+      FieldValue.serverTimestamp(),
+    reviewedBy: reviewerEmail,
+    rejectionReason: null,
+  });
+
+  return {
+    requestId,
+    status: "approved",
+    username: requestedUsername,
+  };
+}
+
+exports.submitUsernameChangeRequest =
+  runUsernameChangeHttpHandler(
+    async (req, res) => {
+      const decodedToken =
+        await verifyHttpAuth(req);
+      const body =
+        req.body?.data || req.body || {};
+
+      const result =
+        await submitUsernameChangeRequestCore(
+          {
+            userId: decodedToken.uid,
+            email:
+              decodedToken.email,
+            requestedUsername:
+              body.requestedUsername,
+          }
+        );
+
+      sendJsonResponse(res, 200, result);
+    }
+  );
+
+exports.reviewUsernameChangeRequest =
+  runUsernameChangeHttpHandler(
+    async (req, res) => {
+      const decodedToken =
+        await verifyHttpAuth(req);
+      requireAdminDecodedToken(
+        decodedToken
+      );
+
+      const body =
+        req.body?.data || req.body || {};
+
+      const result =
+        await reviewUsernameChangeRequestCore(
+          {
+            requestId:
+              body.requestId,
+            action: body.action,
+            rejectionReason: String(
+              body.rejectionReason ||
+                ""
+            ).trim(),
+            reviewerEmail:
+              decodedToken.email ||
+              ADMIN_EMAIL,
+          }
+        );
+
+      sendJsonResponse(res, 200, result);
+    }
+  );
+
+exports.createSubscription = onCall(
+  {
+    secrets: [
+      squareAccessToken,
+      squareLocationId,
+      resendApiKey,
+      squarePlanBasic,
+      squarePlanPremium,
+      squarePlanPro,
+      squarePlanElite,
+    ],
+  },
+  withSquareSecrets(
+    async (request) => {
+      const userId =
+        requireSignedIn(request);
+      const tier = request.data?.tier;
+      const sourceId =
+        request.data?.sourceId;
+
+      return createSubscriptionCore(
+        firestore,
+        userId,
+        { tier, sourceId }
+      );
+    }
+  )
+);
+
+exports.cancelSubscription = onCall(
+  {
+    secrets: [
+      squareAccessToken,
+      squareLocationId,
+      resendApiKey,
+    ],
+  },
+  withSquareSecrets(
+    async (request) => {
+      const userId =
+        requireSignedIn(request);
+
+      return cancelSubscriptionCore(
+        firestore,
+        userId
+      );
+    }
+  )
+);
+
+exports.reactivateSubscription = onCall(
+  {
+    secrets: [
+      squareAccessToken,
+      squareLocationId,
+      resendApiKey,
+    ],
+  },
+  withSquareSecrets(
+    async (request) => {
+      const userId =
+        requireSignedIn(request);
+
+      return reactivateSubscriptionCore(
+        firestore,
+        userId
+      );
+    }
+  )
+);
+
+exports.updatePaymentMethod = onCall(
+  {
+    secrets: [
+      squareAccessToken,
+      squareLocationId,
+    ],
+  },
+  withSquareSecrets(
+    async (request) => {
+      const userId =
+        requireSignedIn(request);
+      const sourceId =
+        request.data?.sourceId;
+
+      return updatePaymentMethodCore(
+        firestore,
+        userId,
+        { sourceId }
+      );
+    }
+  )
+);
+
+exports.submitPaidOwnerApplication = onCall(
+  {
+    secrets: [
+      squareAccessToken,
+      squareLocationId,
+      resendApiKey,
+    ],
+  },
+  withSquareSecrets(
+    async (request) => {
+      const userId =
+        requireSignedIn(request);
+
+      return submitPaidOwnerApplicationCore(
+        firestore,
+        userId,
+        {
+          sourceId:
+            request.data?.sourceId,
+          applicationData:
+            request.data
+              ?.applicationData ||
+            {},
+        }
+      );
+    }
+  )
+);
+
+exports.approveOwnerApplication = onCall(
+  {
+    secrets: [resendApiKey],
+  },
+  async (request) => {
+    requireAdminEmail(request);
+    process.env.RESEND_API_KEY =
+      resendApiKey.value();
+
+    return approveOwnerApplicationCore(
+      firestore,
+      request.data?.applicationId,
+      request.auth.token.email ||
+        ADMIN_EMAIL
+    );
+  }
+);
+
+exports.rejectOwnerApplication = onCall(
+  {
+    secrets: [
+      squareAccessToken,
+      squareLocationId,
+      resendApiKey,
+    ],
+  },
+  withSquareSecrets(
+    async (request) => {
+      requireAdminEmail(request);
+
+      return rejectOwnerApplicationCore(
+        firestore,
+        request.data?.applicationId,
+        request.auth.token.email ||
+          ADMIN_EMAIL
+      );
+    }
+  )
+);
+
+exports.squareWebhook = onRequest(
+  {
+    secrets: [
+      squareWebhookSignatureKey,
+      squareAccessToken,
+      resendApiKey,
+    ],
+    cors: false,
+  },
+  async (req, res) => {
+    if (req.method !== "POST") {
+      res.status(405).send(
+        "Method Not Allowed"
+      );
+      return;
+    }
+
+    try {
+      process.env.SQUARE_WEBHOOK_SIGNATURE_KEY =
+        squareWebhookSignatureKey.value();
+      process.env.RESEND_API_KEY =
+        resendApiKey.value();
+
+      const result =
+        await handleSquareWebhook(
+          firestore,
+          req
+        );
+
+      res.status(200).json(result);
+    } catch (error) {
+      console.error(
+        "squareWebhook",
+        error
+      );
+      res
+        .status(
+          error.statusCode || 500
+        )
+        .send(error.message);
+    }
+  }
+);
+
+exports.scheduledLiveScorePolling = onSchedule(
+  {
+    schedule: "*/5 * * * *",
+    timeZone: "America/New_York",
+    secrets: [cfbdApiKey],
+  },
+  async () => {
+    const systemSnap =
+      await firestore
+        .doc("settings/system")
+        .get();
+    const systemData =
+      systemSnap.data() || {};
+
+    if (systemData.mode !== "live") {
+      return {
+        skipped: "not-live-mode",
+      };
+    }
+
+    const apiKey =
+      cfbdApiKey.value() ||
+      process.env.CFBD_API_KEY;
+
+    if (!apiKey) {
+      throw new Error(
+        "CFBD_API_KEY is not configured."
+      );
+    }
+
+    return runLiveScoreAutomation({
+      firestore,
+      importWeekResultsCore,
+      apiKey,
+      now: new Date(),
+    });
   }
 );

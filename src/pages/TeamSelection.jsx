@@ -2,7 +2,8 @@ import {
   useEffect,
   useState
 } from "react";
-import { useParams, Navigate } from "react-router-dom";
+import { motion } from "framer-motion";
+import { useParams, Navigate, useSearchParams, useLocation, useNavigate } from "react-router-dom";
 import {
   doc,
   getDoc,
@@ -11,9 +12,10 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
+import { useAuth } from "../context/AuthContext";
 
-import PageNav from "../components/PageNav";
-import SeasonCountdown from "../components/SeasonCountdown";
+import AppLoading from "../components/common/AppLoading";
+import { Button, Card, SectionHeader } from "../components/ui";
 import RosterLockStatus from "../components/RosterLockStatus";
 import { useSystemMode } from "../hooks/useSystemMode";
 
@@ -21,8 +23,12 @@ import {
   isRosterEditable,
   isArmyNavyEditable,
   getArmyNavyStatusMessage,
+  getRosterWindowLabel,
+  isLiveWeek1,
+  getAutoScoreScheduleLabel,
+  shouldApplyPerUserPickLocks,
 } from "../utils/rosterWindows";
-import { isAdminUser } from "../utils/planPermissions";
+import { isAdminUser } from "../utils/admin";
 import {
   addLeagueActivity,
   getUsernameForUser,
@@ -31,6 +37,21 @@ import {
   isSeasonLongLeague,
   hasCompleteTeamPicks,
 } from "../utils/leagueTypes";
+import {
+  isFlagshipLeague,
+  isFlagshipPicksLocked,
+  confirmOfficialLeaguePicks,
+  rememberOfficialLeagueId,
+  syncFlagshipLeagueSetting,
+} from "../utils/flagshipLeague";
+import { savePendingChampionshipSubmission } from "../utils/championshipPrizesPending";
+import { isOfficialLeague } from "../utils/officialLeague";
+import { hasConfirmedOfficialPicks } from "../utils/officialLeagueGatekeeper";
+import OfficialPickConfirmationModal from "../components/OfficialPickConfirmationModal";
+import OfficialLeagueBadge from "../components/OfficialLeagueBadge";
+import {
+  isLeagueSuspended,
+} from "../utils/leagueModeration";
 
 import {
   SEC,
@@ -40,8 +61,71 @@ import {
   G5
 } from "../data/teams";
 
+function ConferenceSelect({
+  label,
+  abbr,
+  value,
+  onChange,
+  options,
+  placeholder,
+  disabled,
+  index = 0,
+}) {
+  const selected = Boolean(value);
+
+  return (
+    <motion.div
+      className={`sd-matchup-card sd-matchup-card--premium ${
+        selected ? "sd-matchup-card--selected" : ""
+      }`}
+      initial={{ opacity: 0, x: -16 }}
+      animate={{ opacity: 1, x: 0 }}
+      transition={{ delay: index * 0.06 }}
+      whileHover={{ y: -2 }}
+    >
+      <div className="sd-matchup-card__badge">
+        {abbr}
+      </div>
+      <div className="sd-matchup-card__label">
+        {label}
+      </div>
+      <div className="sd-field" style={{ marginBottom: 0 }}>
+        <select
+          className="sd-select"
+          value={value}
+          disabled={disabled}
+          onChange={onChange}
+        >
+          <option value="">
+            {placeholder}
+          </option>
+          {options.map((team) => (
+            <option key={team} value={team}>
+              {team}
+            </option>
+          ))}
+        </select>
+      </div>
+      {selected && (
+        <p className="sd-matchup-card__team-name">
+          {value}
+        </p>
+      )}
+    </motion.div>
+  );
+}
+
 export default function TeamSelection() {
   const { leagueId } = useParams();
+  const [searchParams] =
+    useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { userDoc } = useAuth();
+  const isAdminView =
+    searchParams.get(
+      "adminView"
+    ) === "1";
 
   const [secTeam, setSecTeam] =
     useState("");
@@ -76,11 +160,27 @@ export default function TeamSelection() {
   const [league, setLeague] =
     useState(null);
 
+  const [memberData, setMemberData] =
+    useState(null);
+
+  const [
+    showPickConfirmation,
+    setShowPickConfirmation,
+  ] = useState(false);
+
+  const [
+    confirmingPicks,
+    setConfirmingPicks,
+  ] = useState(false);
+
   const {
     mode,
     isBetaMode,
+    currentWeek,
     armyNavyLocked:
       armyNavyLockedSetting,
+    rosterPickOverride:
+      rosterPickOverrideSetting,
     loading: settingsLoading,
   } = useSystemMode();
 
@@ -106,6 +206,29 @@ export default function TeamSelection() {
 
         setLeague(leagueData);
 
+        if (
+          isFlagshipLeague(
+            leagueData
+          ) ||
+          isOfficialLeague(
+            leagueData
+          )
+        ) {
+          rememberOfficialLeagueId(
+            leagueId
+          );
+
+          syncFlagshipLeagueSetting(
+            leagueId,
+            leagueData.leagueName
+          ).catch((error) => {
+            console.warn(
+              "[ONBOARDING] flagship settings sync failed",
+              error
+            );
+          });
+        }
+
         const isAdmin =
           isAdminUser(
             auth.currentUser
@@ -117,7 +240,8 @@ export default function TeamSelection() {
 
         if (
           isAdmin &&
-          !isMember
+          !isMember &&
+          !isAdminView
         ) {
           setRedirectTo(
             `/admin/league/${leagueId}`
@@ -149,6 +273,8 @@ export default function TeamSelection() {
       if (memberDoc.exists()) {
         const data =
           memberDoc.data();
+
+        setMemberData(data);
 
         setSecTeam(
           data.secTeam || ""
@@ -194,11 +320,210 @@ export default function TeamSelection() {
     setLoading(false);
   };
 
+  const performSave = async () => {
+    const tiebreakerLocked =
+      !isArmyNavyEditable(
+        mode,
+        new Date(),
+        armyNavyLockedSetting
+      );
+
+    try {
+      const isFlagship =
+        isFlagshipLeague(league);
+      const isAdmin =
+        isAdminUser(
+          auth.currentUser
+        );
+      const picksComplete =
+        hasCompleteTeamPicks({
+          secTeam,
+          bigTenTeam,
+          accTeam,
+          big12Team,
+          g5Team,
+        });
+
+      const perUserPickLocksApply =
+        shouldApplyPerUserPickLocks(
+          mode,
+          rosterPickOverrideSetting,
+          new Date(),
+          currentWeek
+        );
+
+      const payload = {
+        email:
+          auth.currentUser.email,
+        secTeam,
+        bigTenTeam,
+        accTeam,
+        big12Team,
+        g5Team,
+        teamsLocked: false,
+      };
+
+      if (
+        isFlagship &&
+        picksComplete &&
+        !isAdmin &&
+        perUserPickLocksApply
+      ) {
+        payload.teamsLocked = true;
+        payload.canEditTeams = false;
+        payload.fullSeasonAcknowledged = true;
+      } else if (
+        isFlagship &&
+        !perUserPickLocksApply
+      ) {
+        payload.teamsLocked = false;
+        payload.canEditTeams = true;
+      }
+
+      if (!tiebreakerLocked) {
+        payload.armyScore =
+          Number(armyScore);
+        payload.navyScore =
+          Number(navyScore);
+        payload.predictionTimestamp =
+          serverTimestamp();
+      }
+
+      await setDoc(
+        doc(
+          db,
+          "leagues",
+          leagueId,
+          "members",
+          auth.currentUser.uid
+        ),
+        payload,
+        { merge: true }
+      );
+
+      setMemberData((current) => ({
+        ...current,
+        ...payload,
+      }));
+
+      const username =
+        await getUsernameForUser(
+          auth.currentUser.uid,
+          auth.currentUser.email
+        );
+
+      const lockAfterSave =
+        isFlagship &&
+        picksComplete &&
+        !isAdmin &&
+        perUserPickLocksApply;
+
+      await addLeagueActivity(
+        leagueId,
+        "pick_update",
+        username,
+        lockAfterSave
+          ? "Locked full season team selections"
+          : isFlagship
+            ? "Updated full season team selections"
+            : "Updated team selections"
+      );
+
+      if (!tiebreakerLocked) {
+        await addLeagueActivity(
+          leagueId,
+          "army_navy_updated",
+          username,
+          "Updated Army/Navy prediction"
+        );
+      }
+
+      setMessage(
+        lockAfterSave
+          ? "✅ Full Season Picks Saved and Locked!"
+          : isFlagship
+            ? "✅ Full Season Picks Saved!"
+            : "✅ Teams Saved Successfully!"
+      );
+
+      if (lockAfterSave) {
+        const confirmed =
+          await confirmOfficialLeaguePicks(
+            auth.currentUser.uid,
+            leagueId
+          );
+
+        if (!confirmed) {
+          setMessage(
+            "Picks saved, but profile confirmation failed. Refresh and try again."
+          );
+          return;
+        }
+
+        navigate("/dashboard", {
+          replace: true,
+        });
+      }
+    } catch (error) {
+      console.error(error);
+      setMessage(error.message);
+    }
+  };
+
   const saveTeams = async () => {
+    if (isAdminView) {
+      setMessage(
+        "Admin observer mode is read-only. Picks cannot be submitted."
+      );
+      return;
+    }
+
+    const isAdmin =
+      isAdminUser(
+        auth.currentUser
+      );
+
+    if (
+      isLeagueSuspended(league) &&
+      !isAdmin
+    ) {
+      setMessage(
+        "This league is suspended. Picks cannot be edited."
+      );
+      return;
+    }
+
     const isSeasonLong =
       isSeasonLongLeague(league);
 
+    const isFlagship =
+      isFlagshipLeague(league);
+
+    const perUserPickLocksApply =
+      shouldApplyPerUserPickLocks(
+        mode,
+        rosterPickOverrideSetting,
+        new Date(),
+        currentWeek
+      );
+
+    const flagshipLocked =
+      !isBetaMode &&
+      perUserPickLocksApply &&
+      isFlagshipPicksLocked(
+        league,
+        memberData,
+        isAdmin,
+        mode
+      );
+
+    if (flagshipLocked) {
+      return;
+    }
+
     const seasonLongPicksLocked =
+      perUserPickLocksApply &&
+      !isFlagship &&
       isSeasonLong &&
       hasCompleteTeamPicks({
         secTeam,
@@ -213,7 +538,12 @@ export default function TeamSelection() {
     }
 
     const rosterOpen =
-      isRosterEditable(mode);
+      isRosterEditable(
+        mode,
+        new Date(),
+        currentWeek,
+        rosterPickOverrideSetting
+      );
     const tiebreakerLocked =
       !isArmyNavyEditable(
         mode,
@@ -223,7 +553,7 @@ export default function TeamSelection() {
 
     if (!rosterOpen) {
       setMessage(
-        "Roster changes are locked outside the weekly window."
+        "Team changes are locked outside the weekly window."
       );
       return;
     }
@@ -252,81 +582,52 @@ export default function TeamSelection() {
       return;
     }
 
-    const confirmSave =
-      window.confirm(
-        tiebreakerLocked
-          ? "Save your weekly team changes?"
-          : "Are you sure you want to save your selections?"
-      );
-
-    if (!confirmSave) return;
-
-    try {
-      const payload = {
-        email:
-          auth.currentUser.email,
-        secTeam,
-        bigTenTeam,
-        accTeam,
-        big12Team,
-        g5Team,
-        teamsLocked: false,
-      };
-
-      if (!tiebreakerLocked) {
-        payload.armyScore =
-          Number(armyScore);
-        payload.navyScore =
-          Number(navyScore);
-        payload.predictionTimestamp =
-          serverTimestamp();
-      }
-
-      await setDoc(
-        doc(
-          db,
-          "leagues",
-          leagueId,
-          "members",
-          auth.currentUser.uid
-        ),
-        payload,
-        { merge: true }
-      );
-
-      const username =
-        await getUsernameForUser(
-          auth.currentUser.uid,
-          auth.currentUser.email
+    if (!isFlagship) {
+      const confirmSave =
+        window.confirm(
+          tiebreakerLocked
+            ? "Save your weekly team changes?"
+            : "Are you sure you want to save your selections?"
         );
 
-      await addLeagueActivity(
-        leagueId,
-        "pick_update",
-        username,
-        "Updated team selections"
-      );
-
-      if (!tiebreakerLocked) {
-        await addLeagueActivity(
-          leagueId,
-          "army_navy_updated",
-          username,
-          "Updated Army/Navy prediction"
-        );
+      if (!confirmSave) {
+        return;
       }
-
-      setMessage(
-        "✅ Teams Saved Successfully!"
-      );
-    } catch (error) {
-      console.error(error);
-      setMessage(error.message);
     }
+
+    if (
+      isFlagship &&
+      !isAdmin &&
+      !hasConfirmedOfficialPicks(
+        userDoc
+      )
+    ) {
+      setShowPickConfirmation(true);
+      return;
+    }
+
+    await performSave();
   };
 
   const rosterOpen =
-    isRosterEditable(mode);
+    isRosterEditable(
+      mode,
+      new Date(),
+      currentWeek,
+      rosterPickOverrideSetting
+    );
+  const rosterWindowText =
+    getRosterWindowLabel({
+      mode,
+      currentWeek,
+      rosterPickOverride:
+        rosterPickOverrideSetting,
+    });
+  const autoScoreText =
+    getAutoScoreScheduleLabel(
+      mode,
+      currentWeek
+    );
   const tiebreakerLocked =
     !isArmyNavyEditable(
       mode,
@@ -340,10 +641,34 @@ export default function TeamSelection() {
       armyNavyLockedSetting
     );
 
+  const isAdmin =
+    isAdminUser(auth.currentUser);
   const isSeasonLong =
     isSeasonLongLeague(league);
+  const isFlagship =
+    isFlagshipLeague(league);
+
+  const perUserPickLocksApply =
+    shouldApplyPerUserPickLocks(
+      mode,
+      rosterPickOverrideSetting,
+      new Date(),
+      currentWeek
+    );
+
+  const flagshipPicksLocked =
+    !isBetaMode &&
+    perUserPickLocksApply &&
+    isFlagshipPicksLocked(
+      league,
+      memberData,
+      isAdmin,
+      mode
+    );
 
   const seasonLongPicksLocked =
+    perUserPickLocksApply &&
+    !isFlagship &&
     isSeasonLong &&
     hasCompleteTeamPicks({
       secTeam,
@@ -353,12 +678,22 @@ export default function TeamSelection() {
       g5Team,
     });
 
+  const leagueSuspended =
+    isLeagueSuspended(league) &&
+    !isAdmin;
+
   const teamsEditable =
+    !isAdminView &&
     rosterOpen &&
-    !seasonLongPicksLocked;
+    !leagueSuspended &&
+    (isBetaMode ||
+      (!flagshipPicksLocked &&
+        !seasonLongPicksLocked));
   const tiebreakerEditable =
+    !isAdminView &&
     rosterOpen &&
-    !tiebreakerLocked;
+    !tiebreakerLocked &&
+    !leagueSuspended;
 
   const showSaveButton =
     teamsEditable;
@@ -374,388 +709,312 @@ export default function TeamSelection() {
 
   if (loading || settingsLoading) {
     return (
-      <div
-        style={{
-          maxWidth: "800px",
-          margin: "40px auto",
-          textAlign: "center",
-        }}
-      >
-        <PageNav />
-        <p>Loading picks...</p>
-      </div>
+      <AppLoading message="Loading picks..." />
     );
   }
 
   return (
-    <div
-      style={{
-        maxWidth: "800px",
-        margin: "40px auto",
-        textAlign: "center",
-      }}
-    >
-      <PageNav />
+    <div className="sd-stadium-panel sd-stack sd-stack--lg sd-page--narrow">
+      <SectionHeader
+        title="Select Your Dynasty Teams"
+        subtitle={
+          isFlagship
+            ? "Official Full Season Pick 2026"
+            : "Build your conference roster"
+        }
+        delay={0.05}
+      />
 
-      <SeasonCountdown />
+      {isFlagship && (
+        <div className="sd-row">
+          <OfficialLeagueBadge />
+        </div>
+      )}
+
+      {(location.state
+        ?.flagshipMessage ||
+        sessionStorage.getItem(
+          "flagshipMembershipMessage"
+        )) && (
+        <div className="sd-alert sd-alert--warning">
+          {location.state
+            ?.flagshipMessage ||
+            sessionStorage.getItem(
+              "flagshipMembershipMessage"
+            )}
+        </div>
+      )}
 
       <RosterLockStatus />
 
-      {seasonLongPicksLocked && (
-        <div
-          style={{
-            background: "#fff3e0",
-            border:
-              "1px solid #ffb74d",
-            borderRadius: "12px",
-            padding: "14px",
-            marginBottom: "20px",
-            fontWeight: "bold",
-          }}
-        >
-          🔒 Season-Long League
-          Picks Locked
+      {isAdminView && (
+        <div className="sd-alert sd-alert--warning">
+          Admin observer mode — picks are read-only.
         </div>
       )}
 
-      {isBetaMode && (
-        <div
-          style={{
-            background: "#fff8e1",
-            border:
-              "1px solid #f0c040",
-            borderRadius: "12px",
-            padding: "12px",
-            marginBottom: "20px",
+        {leagueSuspended && (
+          <div className="sd-alert sd-alert--warning">
+            This league is currently suspended pending review.
+          </div>
+        )}
+
+        {flagshipPicksLocked && (
+          <div className="sd-alert sd-alert--warning">
+            🔒 Full Season Picks Locked
+            <p className="sd-text sd-text--sm">
+              These selections are locked until the
+              team lock window opens or an admin
+              unlocks picks for all users.
+            </p>
+          </div>
+        )}
+
+        {seasonLongPicksLocked && (
+          <div className="sd-alert sd-alert--warning">
+            🔒 Season-Long League Picks Locked
+          </div>
+        )}
+
+        {isBetaMode && (
+          <div className="sd-alert sd-alert--warning">
+            <strong>Beta Mode</strong>
+            {" — "}
+            Team picks — including Official Full
+            Season Pick 2026 — are always editable
+            unless an admin locks all picks.
+          </div>
+        )}
+
+        <Card title="⚠️ Selection Rules">
+          <ul
+            className="sd-text"
+            style={{
+              margin: 0,
+              paddingLeft: "1.25rem",
+            }}
+          >
+            <li>Pick 1 SEC Team</li>
+            <li>Pick 1 Big Ten Team</li>
+            <li>Pick 1 ACC Team</li>
+            <li>Pick 1 Big 12 Team</li>
+            <li>Pick 1 Group of 5 Team</li>
+          </ul>
+          <p
+            className="sd-text sd-text--muted sd-text--sm"
+            style={{ marginTop: "var(--sd-space-md)" }}
+          >
+            {isLiveWeek1(
+              mode,
+              currentWeek
+            )
+              ? rosterWindowText
+              : `${rosterWindowText}.`}
+            {!isBetaMode && (
+              <>
+                {" "}
+                Live scores auto-run every 5
+                minutes during the live
+                scoring window (
+                {autoScoreText}).
+              </>
+            )}
+            {" "}
+            Army vs Navy score prediction serves as the season tiebreaker and locks at season kickoff.
+          </p>
+        </Card>
+
+        <Card title="Conference Picks">
+          <div className="sd-stack">
+            <ConferenceSelect
+            label="SEC Team"
+            abbr="SEC"
+            value={secTeam}
+            disabled={!teamsEditable}
+            placeholder="Select SEC Team"
+            options={SEC}
+            onChange={(e) => setSecTeam(e.target.value)}
+            index={0}
+          />
+          <ConferenceSelect
+            label="Big Ten Team"
+            abbr="B1G"
+            value={bigTenTeam}
+            disabled={!teamsEditable}
+            placeholder="Select Big Ten Team"
+            options={BIGTEN}
+            onChange={(e) => setBigTenTeam(e.target.value)}
+            index={1}
+          />
+          <ConferenceSelect
+            label="ACC Team"
+            abbr="ACC"
+            value={accTeam}
+            disabled={!teamsEditable}
+            placeholder="Select ACC Team"
+            options={ACC}
+            onChange={(e) => setAccTeam(e.target.value)}
+            index={2}
+          />
+          <ConferenceSelect
+            label="Big 12 Team"
+            abbr="XII"
+            value={big12Team}
+            disabled={!teamsEditable}
+            placeholder="Select Big 12 Team"
+            options={BIG12}
+            onChange={(e) => setBig12Team(e.target.value)}
+            index={3}
+          />
+          <ConferenceSelect
+            label="Group of 5 Team"
+            abbr="G5"
+            value={g5Team}
+            disabled={!teamsEditable}
+            placeholder="Select Group of 5 Team"
+            options={G5}
+            onChange={(e) => setG5Team(e.target.value)}
+            index={4}
+          />
+          </div>
+        </Card>
+
+        <Card title="Army vs Navy Tiebreaker">
+          <p className="sd-text">
+            Predict the final score.
+          </p>
+          <p
+            className="sd-text sd-text--sm"
+            style={{
+              fontWeight: 600,
+              color: armyNavyStatus.editable
+                ? "var(--sd-green)"
+                : "#dc2626",
+            }}
+          >
+            {armyNavyStatus.message}
+          </p>
+
+          <div className="sd-grid sd-grid--2">
+            <div className="sd-field">
+              <label className="sd-label">
+                Army Score
+              </label>
+              <input
+                className="sd-input"
+                type="number"
+                placeholder="Army Score"
+                value={armyScore}
+                disabled={!tiebreakerEditable}
+                onChange={(e) =>
+                  setArmyScore(e.target.value)
+                }
+              />
+            </div>
+            <div className="sd-field">
+              <label className="sd-label">
+                Navy Score
+              </label>
+              <input
+                className="sd-input"
+                type="number"
+                placeholder="Navy Score"
+                value={navyScore}
+                disabled={!tiebreakerEditable}
+                onChange={(e) =>
+                  setNavyScore(e.target.value)
+                }
+              />
+            </div>
+          </div>
+        </Card>
+
+        {showSaveButton && (
+          <Button
+            variant="gold"
+            size="lg"
+            onClick={saveTeams}
+          >
+            💾 Save My Dynasty
+          </Button>
+        )}
+
+        {!teamsEditable && (
+          <p className="sd-text sd-text--muted">
+            {isFlagship && flagshipPicksLocked
+              ? "Full season picks are locked until the team lock window opens or an admin unlocks picks."
+              : "Picks are read-only until the team lock window opens."}
+          </p>
+        )}
+
+        {message && (
+          <div className="sd-alert sd-alert--info">
+            {message}
+          </div>
+        )}
+
+      {showPickConfirmation && (
+        <OfficialPickConfirmationModal
+          picks={{
+            secTeam,
+            bigTenTeam,
+            accTeam,
+            big12Team,
+            g5Team,
           }}
-        >
-          <strong>
-            Beta Mode
-          </strong>
-          {" — "}
-          Team picks and Army/Navy
-          tiebreaker are always
-          editable.
-        </div>
-      )}
-
-      <h1>
-        🏈 Saturday Dynasty
-      </h1>
-
-      <h2>
-        Select Your Dynasty Teams
-      </h2>
-
-      <div
-        style={{
-          background: "#f5f5f5",
-          padding: "20px",
-          borderRadius: "12px",
-          marginBottom: "25px",
-        }}
-      >
-        <h3>
-          ⚠️ Selection Rules
-        </h3>
-
-        <p>
-          Pick 1 SEC Team
-        </p>
-
-        <p>
-          Pick 1 Big Ten Team
-        </p>
-
-        <p>
-          Pick 1 ACC Team
-        </p>
-
-        <p>
-          Pick 1 Big 12 Team
-        </p>
-
-        <p>
-          Pick 1 Group of 5 Team
-        </p>
-
-        <p>
-          Weekly team changes are
-          allowed Sunday 3:00 AM ET
-          through Tuesday 9:00 PM ET.
-        </p>
-
-        <p>
-          Army vs Navy score
-          prediction serves as the
-          season tiebreaker and locks
-          at season kickoff.
-        </p>
-      </div>
-
-      <h3>SEC Team</h3>
-
-      <select
-        value={secTeam}
-        disabled={
-          !teamsEditable
-        }
-        onChange={(e) =>
-          setSecTeam(
-            e.target.value
-          )
-        }
-        style={{
-          width: "300px",
-          padding: "10px",
-        }}
-      >
-        <option value="">
-          Select SEC Team
-        </option>
-
-        {SEC.map((team) => (
-          <option
-            key={team}
-            value={team}
-          >
-            {team}
-          </option>
-        ))}
-      </select>
-
-      <br />
-      <br />
-
-      <h3>Big Ten Team</h3>
-
-      <select
-        value={bigTenTeam}
-        disabled={
-          !teamsEditable
-        }
-        onChange={(e) =>
-          setBigTenTeam(
-            e.target.value
-          )
-        }
-        style={{
-          width: "300px",
-          padding: "10px",
-        }}
-      >
-        <option value="">
-          Select Big Ten Team
-        </option>
-
-        {BIGTEN.map((team) => (
-          <option
-            key={team}
-            value={team}
-          >
-            {team}
-          </option>
-        ))}
-      </select>
-
-      <br />
-      <br />
-
-      <h3>ACC Team</h3>
-
-      <select
-        value={accTeam}
-        disabled={
-          !teamsEditable
-        }
-        onChange={(e) =>
-          setAccTeam(
-            e.target.value
-          )
-        }
-        style={{
-          width: "300px",
-          padding: "10px",
-        }}
-      >
-        <option value="">
-          Select ACC Team
-        </option>
-
-        {ACC.map((team) => (
-          <option
-            key={team}
-            value={team}
-          >
-            {team}
-          </option>
-        ))}
-      </select>
-
-      <br />
-      <br />
-
-      <h3>Big 12 Team</h3>
-
-      <select
-        value={big12Team}
-        disabled={
-          !teamsEditable
-        }
-        onChange={(e) =>
-          setBig12Team(
-            e.target.value
-          )
-        }
-        style={{
-          width: "300px",
-          padding: "10px",
-        }}
-      >
-        <option value="">
-          Select Big 12 Team
-        </option>
-
-        {BIG12.map((team) => (
-          <option
-            key={team}
-            value={team}
-          >
-            {team}
-          </option>
-        ))}
-      </select>
-
-      <br />
-      <br />
-
-      <h3>Group of 5 Team</h3>
-
-      <select
-        value={g5Team}
-        disabled={
-          !teamsEditable
-        }
-        onChange={(e) =>
-          setG5Team(
-            e.target.value
-          )
-        }
-        style={{
-          width: "300px",
-          padding: "10px",
-        }}
-      >
-        <option value="">
-          Select Group of 5 Team
-        </option>
-
-        {G5.map((team) => (
-          <option
-            key={team}
-            value={team}
-          >
-            {team}
-          </option>
-        ))}
-      </select>
-
-      <br />
-      <br />
-
-      <hr />
-
-      <h2>
-        🏈 Army vs Navy Tiebreaker
-      </h2>
-
-      <p>
-        Predict the final score.
-      </p>
-
-      <p
-        style={{
-          margin: "0 0 16px",
-          fontWeight: "bold",
-          color: armyNavyStatus.editable
-            ? "green"
-            : "crimson",
-        }}
-      >
-        {armyNavyStatus.message}
-      </p>
-
-      <input
-        type="number"
-        placeholder="Army Score"
-        value={armyScore}
-        disabled={
-          !tiebreakerEditable
-        }
-        onChange={(e) =>
-          setArmyScore(
-            e.target.value
-          )
-        }
-        style={{
-          width: "200px",
-          padding: "10px",
-        }}
-      />
-
-      <br />
-      <br />
-
-      <input
-        type="number"
-        placeholder="Navy Score"
-        value={navyScore}
-        disabled={
-          !tiebreakerEditable
-        }
-        onChange={(e) =>
-          setNavyScore(
-            e.target.value
-          )
-        }
-        style={{
-          width: "200px",
-          padding: "10px",
-        }}
-      />
-
-      <br />
-      <br />
-
-      {showSaveButton && (
-        <button
-          onClick={saveTeams}
-          style={{
-            padding:
-              "12px 30px",
-            cursor: "pointer",
+          confirming={confirmingPicks}
+          onBack={() => {
+            setShowPickConfirmation(false);
           }}
-        >
-          💾 Save My Dynasty
-        </button>
-      )}
+          onConfirm={async () => {
+            setConfirmingPicks(true);
 
-      {!teamsEditable && (
-        <p
-          style={{
-            color: "#666",
-            fontWeight: "bold",
+            try {
+              const tiebreakerLocked =
+                !isArmyNavyEditable(
+                  mode,
+                  new Date(),
+                  armyNavyLockedSetting
+                );
+
+              setShowPickConfirmation(
+                false
+              );
+
+              const pendingSubmission = {
+                leagueId,
+                picks: {
+                  secTeam,
+                  bigTenTeam,
+                  accTeam,
+                  big12Team,
+                  g5Team,
+                  armyScore,
+                  navyScore,
+                },
+                tiebreakerLocked,
+              };
+
+              savePendingChampionshipSubmission(
+                pendingSubmission
+              );
+
+              navigate(
+                "/official/championship-prizes",
+                {
+                  state: {
+                    pendingSubmission,
+                  },
+                }
+              );
+            } catch (error) {
+              console.error(error);
+            } finally {
+              setConfirmingPicks(false);
+            }
           }}
-        >
-          Picks are read-only until
-          the roster window opens.
-        </p>
+        />
       )}
-
-      <br />
-      <br />
-
-      <h3>{message}</h3>
     </div>
   );
 }

@@ -1,13 +1,61 @@
 import {
   doc,
+  getDoc,
   setDoc,
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
-import { isAdminUser } from "./planPermissions";
+import {
+  ADMIN_EMAIL,
+  isAdminUser,
+} from "./admin";
 
 const SYSTEM_SETTINGS_PATH =
   "settings/system";
+
+function normalizeUpdates(updates) {
+  const normalized = { ...updates };
+
+  if (
+    normalized.currentWeek !==
+    undefined
+  ) {
+    normalized.currentWeek = Number(
+      normalized.currentWeek
+    );
+  }
+
+  if (
+    normalized.armyNavyLocked !==
+    undefined
+  ) {
+    normalized.armyNavyLocked =
+      normalized.armyNavyLocked ===
+      true;
+  }
+
+  if (
+    normalized.rosterPickOverride !==
+    undefined
+  ) {
+    const override =
+      normalized.rosterPickOverride;
+
+    if (
+      override === "locked" ||
+      override === "unlocked" ||
+      override === "auto"
+    ) {
+      normalized.rosterPickOverride =
+        override;
+    } else {
+      normalized.rosterPickOverride =
+        "auto";
+    }
+  }
+
+  return normalized;
+}
 
 export async function writeSystemSettings(
   updates,
@@ -17,6 +65,8 @@ export async function writeSystemSettings(
   const userEmail =
     user?.email ?? null;
   const isAdmin = isAdminUser(user);
+  const payload =
+    normalizeUpdates(updates);
 
   console.log(
     `[${context}] write attempt`,
@@ -25,7 +75,7 @@ export async function writeSystemSettings(
       userEmail,
       isAdmin,
       uid: user?.uid ?? null,
-      payload: updates,
+      payload,
     }
   );
 
@@ -53,17 +103,17 @@ export async function writeSystemSettings(
   let tokenEmail = null;
 
   try {
+    await user.getIdToken(true);
+
     const tokenResult =
-      await user.getIdTokenResult(
-        true
-      );
+      await user.getIdTokenResult();
 
     tokenEmail =
       tokenResult.claims.email ??
       null;
 
     console.log(
-      `[${context}] auth token`,
+      `[${context}] auth token refreshed`,
       {
         tokenEmail,
         userEmail,
@@ -74,8 +124,29 @@ export async function writeSystemSettings(
         emailsMatch:
           tokenEmail ===
           userEmail,
+        tokenMatchesAdmin:
+          tokenEmail ===
+          ADMIN_EMAIL,
       }
     );
+
+    if (
+      tokenEmail?.toLowerCase() !==
+      ADMIN_EMAIL.toLowerCase()
+    ) {
+      const error = new Error(
+        `Auth token email does not match admin (${ADMIN_EMAIL}). Token: ${tokenEmail ?? "missing"}. Sign out and sign back in.`
+      );
+      console.error(
+        `[${context}] blocked — token email mismatch`,
+        {
+          tokenEmail,
+          userEmail,
+          adminEmail: ADMIN_EMAIL,
+        }
+      );
+      throw error;
+    }
   } catch (tokenError) {
     console.error(
       `[${context}] token refresh error`,
@@ -83,24 +154,51 @@ export async function writeSystemSettings(
         code: tokenError?.code,
         message:
           tokenError?.message,
+        userEmail,
+        tokenEmail,
       }
     );
+    throw tokenError;
   }
 
   try {
+    console.log(
+      "Writing to collection:",
+      "settings"
+    );
+    console.log(
+      "Document path:",
+      SYSTEM_SETTINGS_PATH
+    );
+    console.log("Data:", payload);
+
     await setDoc(
       doc(db, "settings", "system"),
-      updates,
+      payload,
       { merge: true }
     );
+
+    const resultSnap = await getDoc(
+      doc(db, "settings", "system")
+    );
+
+    const firestoreResult =
+      resultSnap.exists()
+        ? resultSnap.data()
+        : null;
 
     console.log(
       `[${context}] write success`,
       {
         path: SYSTEM_SETTINGS_PATH,
-        payload: updates,
+        payload,
+        userEmail,
+        tokenEmail,
+        firestoreResult,
       }
     );
+
+    return firestoreResult;
   } catch (error) {
     console.error(
       `[${context}] Firestore error`,
@@ -111,7 +209,7 @@ export async function writeSystemSettings(
         tokenEmail,
         isAdmin,
         path: SYSTEM_SETTINGS_PATH,
-        payload: updates,
+        payload,
       }
     );
     throw error;

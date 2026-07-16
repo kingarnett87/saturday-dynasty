@@ -1,8 +1,9 @@
+import {
+  getRosterPickOverrideLabel,
+} from "../utils/systemMode";
+
 function formatWeekLabel(week) {
-  if (
-    week == null ||
-    week === ""
-  ) {
+  if (week == null || week === "") {
     return "—";
   }
 
@@ -12,38 +13,18 @@ function formatWeekLabel(week) {
 function StatusItem({
   label,
   value,
+  highlight = false,
 }) {
   return (
     <div
-      style={{
-        padding: "12px",
-        background: "#fafafa",
-        borderRadius: "8px",
-        border:
-          "1px solid #eee",
-      }}
+      className={`sd-status-card ${
+        highlight ? "sd-card--gold" : ""
+      }`}
     >
-      <p
-        style={{
-          margin: "0 0 6px",
-          fontSize: "0.8rem",
-          color: "#666",
-          textTransform:
-            "uppercase",
-          letterSpacing:
-            "0.04em",
-        }}
-      >
+      <p className="sd-status-card__label">
         {label}
       </p>
-
-      <p
-        style={{
-          margin: 0,
-          fontWeight: "bold",
-          fontSize: "1rem",
-        }}
-      >
+      <p className="sd-status-card__value">
         {value}
       </p>
     </div>
@@ -58,107 +39,52 @@ export default function AdminMissionControl({
   leagueCount,
   memberCount,
   armyNavyLocked,
+  rosterPickOverride = "auto",
   lastImportWeek,
   lastProcessedWeek,
   activityCount,
 }) {
   if (loading) {
     return (
-      <div
-        style={{
-          border:
-            "1px solid #ccc",
-          borderRadius:
-            "12px",
-          padding: "20px",
-          marginBottom:
-            "20px",
-        }}
-      >
-        <h2
-          style={{
-            marginTop: 0,
-          }}
-        >
-          🛰️ System Status
+      <div className="sd-card">
+        <h2 className="sd-heading sd-heading--md">
+          🛰️ Mission Control
         </h2>
-
-        <p
-          style={{
-            margin: 0,
-            color: "#666",
-          }}
-        >
-          Loading mission
-          control...
+        <p className="sd-text sd-text--muted">
+          Loading mission control...
         </p>
       </div>
     );
   }
 
   return (
-    <div
-      style={{
-        border:
-          "1px solid #ccc",
-        borderRadius:
-          "12px",
-        padding: "20px",
-        marginBottom:
-          "20px",
-        background:
-          "#f8fbff",
-      }}
-    >
-      <h2
-        style={{
-          marginTop: 0,
-          marginBottom:
-            "16px",
-        }}
-      >
-        🛰️ System Status
-      </h2>
+    <div className="sd-card sd-card--gold">
+      <div className="sd-row sd-row--between">
+        <h2 className="sd-heading sd-heading--md">
+          🛰️ Mission Control
+        </h2>
+        <span
+          className={`sd-badge ${
+            mode === "beta"
+              ? "sd-badge--warning"
+              : "sd-badge--live"
+          }`}
+        >
+          {mode === "beta" ? "BETA" : "LIVE"}
+        </span>
+      </div>
 
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            "repeat(auto-fit,minmax(180px,1fr))",
-          gap: "12px",
-        }}
-      >
+      <div className="sd-control-grid">
         <StatusItem
           label="Current Mode"
-          value={
-            mode === "beta"
-              ? "Beta"
-              : "Live"
-          }
+          value={mode === "beta" ? "Beta" : "Live"}
+          highlight
         />
-
         <StatusItem
           label="Current Week"
-          value={formatWeekLabel(
-            currentWeek
-          )}
+          value={formatWeekLabel(currentWeek)}
+          highlight
         />
-
-        <StatusItem
-          label="Total Users"
-          value={userCount}
-        />
-
-        <StatusItem
-          label="Total Leagues"
-          value={leagueCount}
-        />
-
-        <StatusItem
-          label="Total Members"
-          value={memberCount}
-        />
-
         <StatusItem
           label="Army/Navy Status"
           value={
@@ -167,23 +93,34 @@ export default function AdminMissionControl({
               : "🟢 Editable"
           }
         />
-
+        <StatusItem
+          label="Team Lock (All Users)"
+          value={getRosterPickOverrideLabel(
+            rosterPickOverride
+          )}
+        />
+        <StatusItem
+          label="Total Users"
+          value={userCount}
+        />
+        <StatusItem
+          label="Total Leagues"
+          value={leagueCount}
+        />
+        <StatusItem
+          label="Total Members"
+          value={memberCount}
+        />
         <StatusItem
           label="Last Import Week"
-          value={formatWeekLabel(
-            lastImportWeek
-          )}
+          value={formatWeekLabel(lastImportWeek)}
         />
-
         <StatusItem
           label="Last Processed Week"
-          value={formatWeekLabel(
-            lastProcessedWeek
-          )}
+          value={formatWeekLabel(lastProcessedWeek)}
         />
-
         <StatusItem
-          label="Total League Activities"
+          label="Live Activity Events"
           value={activityCount}
         />
       </div>

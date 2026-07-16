@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 
 import {
   collection,
@@ -14,24 +15,48 @@ import {
 
 import { auth, db } from "../firebase";
 import PageNav from "../components/PageNav";
+import OwnerPlanPricingCards from "../components/owner/OwnerPlanPricingCards";
+import { OWNER_PLAN_UPGRADE_NOTE } from "../data/ownerPlans";
 
 import {
   getPlanLimits,
   canCreateLeague,
   canCreatePublicLeague,
   canCreateBigChallengeLeague,
-  isAdminUser
+  getEffectivePlanLimits,
 } from "../utils/planPermissions";
+import { useAppBetaMode } from "../hooks/useAppBetaMode";
+import SubscriptionUpgradeModal from "../components/subscription/SubscriptionUpgradeModal";
+import BetaTesterBadge from "../components/common/BetaTesterBadge";
+import { isAdminUser } from "../utils/admin";
 import {
   addLeagueActivity,
   getUsernameForUser,
 } from "../utils/leagueActivity";
 import {
+  SUBSCRIPTION_ANALYTICS_EVENTS,
+  trackSubscriptionEvent,
+} from "../utils/subscriptionAnalytics";
+import {
   LEAGUE_TYPE_STANDARD,
   LEAGUE_TYPE_SEASON_LONG,
 } from "../utils/leagueTypes";
+import {
+  buildLeagueNameFields,
+  assertLeagueNameAvailable,
+  isLeagueActive,
+} from "../utils/leagueNameUniqueness";
+import {
+  getFlagshipLeagueFields,
+  syncFlagshipLeagueSetting,
+  isFlagshipLeague,
+} from "../utils/flagshipLeague";
+import LeagueNameField from "../components/LeagueNameField";
 
 export default function CreateLeague() {
+  const navigate = useNavigate();
+  const { isBetaMode } =
+    useAppBetaMode();
   const [leagueName, setLeagueName] =
     useState("");
 
@@ -55,6 +80,11 @@ export default function CreateLeague() {
 
   const [leagueCount, setLeagueCount] =
     useState(0);
+
+  const [
+    showUpgradeModal,
+    setShowUpgradeModal,
+  ] = useState(false);
 
   useEffect(() => {
     loadUser();
@@ -92,7 +122,12 @@ export default function CreateLeague() {
           );
 
         setLeagueCount(
-          ownerSnapshot.size
+          ownerSnapshot.docs.filter(
+            (leagueDoc) =>
+              isLeagueActive(
+                leagueDoc.data()
+              )
+          ).length
         );
       }
     } catch (error) {
@@ -118,18 +153,17 @@ export default function CreateLeague() {
           isAdminUser(user);
 
         if (
-          !canCreateLeague(user)
+          !canCreateLeague(
+            user,
+            leagueCount
+          )
         ) {
-          setMessage(
-            "You must be an approved League Owner."
-          );
+          setShowUpgradeModal(true);
           return;
         }
 
         const limits =
-          getPlanLimits(
-            userData?.ownerPlan
-          );
+          getEffectivePlanLimits(user);
 
         if (
           !isAdmin &&
@@ -176,9 +210,12 @@ export default function CreateLeague() {
             bigChallengeCount =
               ownerLeaguesSnapshot.docs.filter(
                 (leagueDoc) =>
+                  isLeagueActive(
+                    leagueDoc.data()
+                  ) &&
                   leagueDoc.data()
                     .leagueType ===
-                  LEAGUE_TYPE_SEASON_LONG
+                    LEAGUE_TYPE_SEASON_LONG
               ).length;
           } catch {
             const ownerLeaguesSnapshot =
@@ -199,9 +236,12 @@ export default function CreateLeague() {
             bigChallengeCount =
               ownerLeaguesSnapshot.docs.filter(
                 (leagueDoc) =>
+                  isLeagueActive(
+                    leagueDoc.data()
+                  ) &&
                   leagueDoc.data()
                     .leagueType ===
-                  LEAGUE_TYPE_SEASON_LONG
+                    LEAGUE_TYPE_SEASON_LONG
               ).length;
           }
 
@@ -218,11 +258,99 @@ export default function CreateLeague() {
           }
         }
 
+        const nameValidationOptions =
+          {
+            bypassReservedNames:
+              isAdmin,
+          };
+
+        const trimmedLeagueName =
+          await assertLeagueNameAvailable(
+            leagueName,
+            null,
+            nameValidationOptions
+          );
+
         const leagueCode =
           Math.random()
             .toString(36)
             .substring(2, 8)
             .toUpperCase();
+
+        const ownerEmail =
+          auth.currentUser.email;
+        const ownerUid =
+          auth.currentUser.uid;
+        const ownerUsername =
+          await getUsernameForUser(
+            ownerUid,
+            "Player"
+          );
+
+        const leaguePayload = {
+          ...buildLeagueNameFields(
+            trimmedLeagueName,
+            nameValidationOptions
+          ),
+
+          leagueCode,
+
+          owner: ownerEmail,
+
+          ownerId: ownerUid,
+
+          ownerUsername,
+
+          ownerEmail,
+
+          ownerPlan:
+            isAdmin
+              ? "Admin"
+              : userData.ownerPlan,
+
+          members: [
+            ownerEmail,
+          ],
+
+          memberLimit:
+            isAdmin
+              ? 999999
+              : limits.maxMembers,
+
+          isPublic:
+            canCreatePublicLeague(
+              user
+            ) && isPublic,
+
+          requiresApproval:
+            canCreatePublicLeague(
+              user
+            ) && isPublic,
+
+          createdByAdmin:
+            isAdmin,
+
+          isAdminLeague:
+            isAdmin,
+
+          leagueType:
+            leagueFormat,
+
+          ...getFlagshipLeagueFields(
+            trimmedLeagueName
+          ),
+
+          entryType:
+            "Free",
+
+          createdAt:
+            serverTimestamp(),
+        };
+
+        console.log(
+          "[CreateLeague] writing league document",
+          leaguePayload
+        );
 
         const leagueRef =
           await addDoc(
@@ -230,61 +358,31 @@ export default function CreateLeague() {
               db,
               "leagues"
             ),
-            {
-              leagueName,
-
-              leagueCode,
-
-              owner:
-                auth.currentUser
-                  .email,
-
-              ownerId:
-                auth.currentUser
-                  .uid,
-
-              ownerPlan:
-                isAdmin
-                  ? "Admin"
-                  : userData.ownerPlan,
-
-              members: [
-                auth.currentUser
-                  .email,
-              ],
-
-              memberLimit:
-                isAdmin
-                  ? 999999
-                  : limits.maxMembers,
-
-              isPublic:
-                isAdmin
-                  ? true
-                  : canCreatePublicLeague(
-                      user
-                    ) && isPublic,
-
-              requiresApproval:
-                isAdmin
-                  ? true
-                  : canCreatePublicLeague(
-                      user
-                    ) && isPublic,
-
-              isAdminLeague:
-                isAdmin,
-
-              leagueType:
-                leagueFormat,
-
-              entryType:
-                "Free",
-
-              createdAt:
-                serverTimestamp(),
-            }
+            leaguePayload
           );
+
+        console.log(
+          "[CreateLeague] league created",
+          {
+            leagueId: leagueRef.id,
+            path: `leagues/${leagueRef.id}`,
+            owner: ownerEmail,
+            ownerId: ownerUid,
+            members:
+              leaguePayload.members,
+          }
+        );
+
+        const memberDocPath = `leagues/${leagueRef.id}/members/${ownerUid}`;
+        const memberPayload = {
+          email: ownerEmail,
+          username:
+            await getUsernameForUser(
+              ownerUid,
+              "Player"
+            ),
+          totalPoints: 0,
+        };
 
         await setDoc(
           doc(
@@ -292,21 +390,22 @@ export default function CreateLeague() {
             "leagues",
             leagueRef.id,
             "members",
-            auth.currentUser.uid
+            ownerUid
           ),
-          {
-            email:
-              auth.currentUser.email,
-            totalPoints: 0,
-          },
+          memberPayload,
           { merge: true }
         );
 
+        console.log(
+          "[CreateLeague] member document created",
+          {
+            path: memberDocPath,
+            ...memberPayload,
+          }
+        );
+
         const username =
-          await getUsernameForUser(
-            auth.currentUser.uid,
-            auth.currentUser.email
-          );
+          ownerUsername;
 
         await addLeagueActivity(
           leagueRef.id,
@@ -315,8 +414,27 @@ export default function CreateLeague() {
           "Created the league"
         );
 
+        if (
+          isFlagshipLeague({
+            leagueName:
+              trimmedLeagueName,
+          })
+        ) {
+          await syncFlagshipLeagueSetting(
+            leagueRef.id
+          );
+        }
+
         setMessage(
           `League Created Successfully! Code: ${leagueCode}`
+        );
+
+        await trackSubscriptionEvent(
+          SUBSCRIPTION_ANALYTICS_EVENTS.CREATE_LEAGUE,
+          {
+            ...userData,
+            uid: ownerUid,
+          }
         );
 
         setLeagueName("");
@@ -353,7 +471,14 @@ export default function CreateLeague() {
   const isAdmin =
     isAdminUser(user);
 
-  if (!canCreateLeague(user)) {
+  const blockedFromCreating =
+    !isAdmin &&
+    !canCreateLeague(
+      user,
+      leagueCount
+    );
+
+  if (blockedFromCreating) {
     return (
       <div
         style={{
@@ -365,27 +490,37 @@ export default function CreateLeague() {
         <PageNav />
 
         <h1>
-          League Owner Approval Required
+          Become a League Owner
         </h1>
 
         <p>
-          You must be an approved
-          League Owner before
-          creating leagues.
+          Create and manage your own
+          Saturday Dynasty leagues.
+          Upgrade to an owner plan to
+          get started.
         </p>
 
-        <p>
-          Applications are reviewed
-          within 24 hours.
-        </p>
+        <SubscriptionUpgradeModal
+          isOpen
+          onClose={() =>
+            navigate("/dashboard")
+          }
+          userData={userData}
+          currentPlan={
+            userData?.ownerPlan ||
+            null
+          }
+        />
       </div>
     );
   }
 
   const limits =
-    getPlanLimits(
-      userData?.ownerPlan
-    );
+    getEffectivePlanLimits({
+      ...userData,
+      email:
+        auth.currentUser?.email,
+    });
 
   const maxLeaguesDisplay =
     limits.maxLeagues === 999999
@@ -408,15 +543,49 @@ export default function CreateLeague() {
       <PageNav />
 
       <h1>
-        🏈 Create League
+        {isAdmin
+          ? "🛡 Create Admin League"
+          : "🏈 Create League"}
       </h1>
+
+      {isBetaMode && !isAdmin && (
+        <div
+          style={{
+            marginBottom: "16px",
+          }}
+        >
+          <BetaTesterBadge />
+        </div>
+      )}
+
+      {isAdmin && (
+        <p
+          style={{
+            color: "#b8860b",
+            fontWeight: "bold",
+          }}
+        >
+          Admin override active — no owner
+          approval, plan limits, Big
+          Challenge restrictions, or
+          reserved-name limits apply.
+        </p>
+      )}
 
       <h3>
         Current Plan:{" "}
         {isAdmin
-          ? "Admin"
+          ? "Admin (Unlimited)"
           : userData?.ownerPlan}
       </h3>
+
+      {isAdmin && (
+        <p>
+          Unlimited standard and Big
+          Challenge leagues · Unlimited
+          members per league
+        </p>
+      )}
 
       {!isAdmin && (
         <>
@@ -438,20 +607,13 @@ export default function CreateLeague() {
           createLeague
         }
       >
-        <input
-          type="text"
-          placeholder="League Name"
+        <LeagueNameField
           value={leagueName}
-          onChange={(e) =>
+          onChange={(event) =>
             setLeagueName(
-              e.target.value
+              event.target.value
             )
           }
-          required
-          style={{
-            width: "300px",
-            padding: "10px",
-          }}
         />
 
         <br />
@@ -541,84 +703,42 @@ export default function CreateLeague() {
         <button
           type="submit"
         >
-          Create League
+          {isAdmin
+            ? "Create Admin League"
+            : "Create League"}
         </button>
       </form>
 
       <br />
 
-      <h3>{message}</h3>
+      <h3 className="sd-owner-application__message" style={{ whiteSpace: "pre-line" }}>
+        {message}
+      </h3>
 
-      <hr />
+      {!isAdmin && !isBetaMode && (
+        <>
+          <hr />
 
-      <h2>
-        Owner Plans
-      </h2>
+          <OwnerPlanPricingCards />
 
-      <p>
-        <strong>
-          Basic
-        </strong>
-        <br />
-        Free
-        <br />
-        1 League
-        <br />
-        10 Members
-        <br />
-        Private Only
-      </p>
+          <div className="sd-pricing-upgrade">
+            <p className="sd-pricing-upgrade__text">
+              {OWNER_PLAN_UPGRADE_NOTE}
+            </p>
+          </div>
+        </>
+      )}
 
-      <p>
-        <strong>
-          Premium
-        </strong>
-        <br />
-        $5 Per Year
-        <br />
-        5 Leagues
-        <br />
-        20 Members
-        <br />
-        Private Only
-      </p>
-
-      <p>
-        <strong>
-          Pro
-        </strong>
-        <br />
-        $25 Per Year
-        <br />
-        15 Leagues
-        <br />
-        50 Members
-        <br />
-        Private Only
-      </p>
-
-      <p>
-        <strong>
-          Elite
-        </strong>
-        <br />
-        $50 Per Year
-        <br />
-        Unlimited Leagues
-        <br />
-        Unlimited Members
-        <br />
-        Public Leagues
-        <br />
-        Email & Text Invites
-      </p>
-
-      <hr />
-
-      <p>
-        🚧 Paid Leagues
-        Coming Soon
-      </p>
+      <SubscriptionUpgradeModal
+        isOpen={showUpgradeModal}
+        onClose={() =>
+          setShowUpgradeModal(false)
+        }
+        userData={userData}
+        currentPlan={
+          userData?.ownerPlan || null
+        }
+      />
     </div>
   );
 }

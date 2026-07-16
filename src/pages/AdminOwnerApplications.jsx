@@ -15,13 +15,30 @@ import {
 } from "../firebase";
 
 import PageNav from "../components/PageNav";
+import OwnerApplicationDetailsModal from "../components/owner/OwnerApplicationDetailsModal";
 
 import {
   getOwnerPlanFromApplication
 } from "../utils/planPermissions";
+import {
+  getTierFromOwnerPlan,
+} from "../config/subscriptionPlans";
+import {
+  buildSubscriptionPatchForTier,
+} from "../utils/subscriptionDefaults";
+import {
+  SUBSCRIPTION_ANALYTICS_EVENTS,
+  trackSubscriptionEvent,
+} from "../utils/subscriptionAnalytics";
+import {
+  approveOwnerApplication,
+  rejectOwnerApplication,
+} from "../utils/ownerApplicationSubmit";
 
-const ADMIN_EMAIL =
-  "kingarnett87@gmail.com";
+import { isAdminUser } from "../utils/admin";
+import {
+  formatAnnouncementDate,
+} from "../utils/formatters";
 
 export default function AdminOwnerApplications() {
   console.log(
@@ -46,14 +63,17 @@ export default function AdminOwnerApplications() {
   const [error, setError] =
     useState(null);
 
+  const [selectedApplication,
+    setSelectedApplication] =
+    useState(null);
+
   useEffect(() => {
     const unsubscribe =
       onAuthStateChanged(
         auth,
         (user) => {
           setIsAdmin(
-            user?.email ===
-              ADMIN_EMAIL
+            isAdminUser(user)
           );
           setAuthReady(true);
         }
@@ -138,31 +158,8 @@ export default function AdminOwnerApplications() {
   const approveApplication =
     async (application) => {
       try {
-        await updateDoc(
-          doc(
-            db,
-            "users",
-            application.userId
-          ),
-          {
-            isLeagueOwner: true,
-            ownerStatus: "Approved",
-            ownerPlan:
-              getOwnerPlanFromApplication(
-                application.applicationType
-              ),
-          }
-        );
-
-        await updateDoc(
-          doc(
-            db,
-            "ownerApplications",
-            application.id
-          ),
-          {
-            status: "Approved",
-          }
+        await approveOwnerApplication(
+          application.id
         );
 
         await loadOwnerData();
@@ -174,16 +171,17 @@ export default function AdminOwnerApplications() {
 
   const rejectApplication =
     async (application) => {
+      const confirmed = window.confirm(
+        "Reject this application and issue a full refund?"
+      );
+
+      if (!confirmed) {
+        return;
+      }
+
       try {
-        await updateDoc(
-          doc(
-            db,
-            "ownerApplications",
-            application.id
-          ),
-          {
-            status: "Rejected",
-          }
+        await rejectOwnerApplication(
+          application.id
         );
 
         await loadOwnerData();
@@ -196,15 +194,27 @@ export default function AdminOwnerApplications() {
   const approveUpgradeRequest =
     async (request) => {
       try {
+        const tier =
+          getTierFromOwnerPlan(
+            request.requestedPlan
+          );
+
         await updateDoc(
           doc(
             db,
             "users",
             request.uid
           ),
+          buildSubscriptionPatchForTier(
+            tier
+          )
+        );
+
+        await trackSubscriptionEvent(
+          SUBSCRIPTION_ANALYTICS_EVENTS.SUBSCRIPTION_STARTED,
           {
-            ownerPlan:
-              request.requestedPlan,
+            uid: request.uid,
+            subscriptionTier: tier,
           }
         );
 
@@ -308,22 +318,51 @@ export default function AdminOwnerApplications() {
   const safeUpgrades =
     upgradeRequests || [];
 
+  const getApplicationStatus = (app) =>
+    app.applicationStatus ||
+    (app.status === "Pending"
+      ? "pending_review"
+      : app.status === "Approved"
+        ? "approved"
+        : app.status === "Rejected"
+          ? "rejected"
+          : "unknown");
+
+  const getPaymentStatus = (app) =>
+    app.paymentStatus ||
+    (app.status === "Pending"
+      ? "unpaid"
+      : "unknown");
+
+  const formatAmountPaid = (app) => {
+    const cents =
+      Number(app.amountPaid) || 0;
+
+    return `$${(cents / 100).toFixed(2)}`;
+  };
+
+  const isReviewableApplication = (app) =>
+    getPaymentStatus(app) === "paid" &&
+    getApplicationStatus(app) ===
+      "pending_review";
+
   const pendingApplications =
     safeApplications.filter(
-      (app) =>
-        app?.status === "Pending"
+      isReviewableApplication
     );
 
   const approvedApplications =
     safeApplications.filter(
       (app) =>
-        app?.status === "Approved"
+        getApplicationStatus(app) ===
+        "approved"
     );
 
   const deniedApplications =
     safeApplications.filter(
       (app) =>
-        app?.status === "Rejected"
+        getApplicationStatus(app) ===
+        "rejected"
     );
 
   const pendingUpgradeRequests =
@@ -347,7 +386,20 @@ export default function AdminOwnerApplications() {
         "Rejected"
     );
 
-  const renderApplicationCard =
+  const getApplicantName = (app) =>
+    app.fullName ||
+    app.username ||
+    app.email ||
+    "Unknown applicant";
+
+  const getSubmittedLabel = (app) =>
+    app.submittedAt
+      ? formatAnnouncementDate(
+          app.submittedAt
+        )
+      : "—";
+
+  const renderCompactApplicationCard =
     (app) => {
       if (!app?.id) {
         return null;
@@ -356,68 +408,215 @@ export default function AdminOwnerApplications() {
       return (
         <div
           key={app.id}
-          style={{
-            border:
-              "1px solid #ccc",
-            borderRadius: "10px",
-            padding: "20px",
-            marginBottom: "20px",
-          }}
+          className="sd-admin-app-card sd-admin-app-card--compact"
         >
-          <h3>
-            {app.email ||
-              "Unknown applicant"}
+          <div className="sd-admin-app-card__compact-main">
+            <span className="sd-admin-app-card__compact-name">
+              {getApplicantName(app)}
+            </span>
+            <span className="sd-admin-app-card__compact-meta">
+              {app.applicationType ||
+                app.requestedTier ||
+                "—"}
+              {" · "}
+              {formatAmountPaid(app)}
+              {" · "}
+              {getApplicationStatus(app)}
+              {" · "}
+              {getPaymentStatus(app)}
+              {" · "}
+              {getSubmittedLabel(app)}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            className="sd-btn sd-btn--secondary sd-btn--sm"
+            onClick={() =>
+              setSelectedApplication(
+                app
+              )
+            }
+          >
+            View
+          </button>
+        </div>
+      );
+    };
+
+  const renderApplicationCard =
+    (app) => {
+      if (!app?.id) {
+        return null;
+      }
+
+      const experienceLabel =
+        app.hasExperience === true ||
+        app.hasExperience === "Yes"
+          ? "Yes"
+          : app.hasExperience ===
+                false ||
+            app.hasExperience === "No"
+            ? "No"
+            : "—";
+
+      return (
+        <div
+          key={app.id}
+          className="sd-admin-app-card"
+        >
+          <h3 className="sd-admin-app-card__title">
+            {getApplicantName(app)}
           </h3>
 
-          <p>
-            <strong>Plan:</strong>{" "}
-            {app.applicationType ||
-              "Unknown"}
-          </p>
+          <div className="sd-admin-app-card__grid">
+            <p>
+              <strong>Username:</strong>{" "}
+              {app.username || "—"}
+            </p>
+            <p>
+              <strong>Email:</strong>{" "}
+              {app.email || "—"}
+            </p>
+            <p>
+              <strong>State:</strong>{" "}
+              {app.state || "—"}
+            </p>
+            <p>
+              <strong>League Name:</strong>{" "}
+              {app.leagueName || "—"}
+            </p>
+            <p>
+              <strong>League Type:</strong>{" "}
+              {app.leagueTypeIntent ||
+                "—"}
+            </p>
+            <p>
+              <strong>
+                Expected Members:
+              </strong>{" "}
+              {app.expectedMembers ||
+                "—"}
+            </p>
+            <p>
+              <strong>Experience:</strong>{" "}
+              {experienceLabel}
+            </p>
+            <p>
+              <strong>Requested Tier:</strong>{" "}
+              {app.applicationType ||
+                app.requestedTier ||
+                "—"}
+            </p>
+            <p>
+              <strong>Amount Paid:</strong>{" "}
+              {formatAmountPaid(app)}
+            </p>
+            <p>
+              <strong>
+                Application Status:
+              </strong>{" "}
+              {getApplicationStatus(app)}
+            </p>
+            <p>
+              <strong>Payment Status:</strong>{" "}
+              {getPaymentStatus(app)}
+            </p>
+            <p>
+              <strong>Status:</strong>{" "}
+              {app.status || "Unknown"}
+            </p>
+            <p>
+              <strong>
+                Submitted:
+              </strong>{" "}
+              {getSubmittedLabel(app)}
+            </p>
+          </div>
 
-          <p>
-            <strong>Status:</strong>{" "}
-            {app.status ||
-              "Unknown"}
-          </p>
+          {app.reason &&
+            !app.experienceDescription && (
+              <p className="sd-admin-app-card__legacy">
+                <strong>Reason:</strong>{" "}
+                {app.reason}
+              </p>
+            )}
 
-          <p>
-            <strong>Reason:</strong>
-          </p>
+          <div className="sd-admin-app-card__actions">
+            <button
+              type="button"
+              className="sd-btn sd-btn--secondary"
+              onClick={() =>
+                setSelectedApplication(
+                  app
+                )
+              }
+            >
+              View Full Application
+            </button>
 
-          <p>
-            {app.reason ||
-              "No reason provided."}
-          </p>
+            {isReviewableApplication(
+              app
+            ) && (
+              <>
+                <button
+                  type="button"
+                  className="sd-btn sd-btn--gold"
+                  onClick={() =>
+                    approveApplication(
+                      app
+                    )
+                  }
+                >
+                  Approve
+                </button>
 
-          {app.status ===
-            "Pending" && (
-            <>
-              <button
-                onClick={() =>
-                  approveApplication(
-                    app
-                  )
-                }
-              >
-                Approve
-              </button>
+                <button
+                  type="button"
+                  className="sd-btn sd-btn--danger"
+                  onClick={() =>
+                    rejectApplication(
+                      app
+                    )
+                  }
+                >
+                  Reject & Refund
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      );
+    };
 
-              <button
-                onClick={() =>
-                  rejectApplication(
-                    app
-                  )
-                }
-                style={{
-                  marginLeft:
-                    "10px",
-                }}
-              >
-                Reject
-              </button>
-            </>
-          )}
+  const renderCompactUpgradeRequestCard =
+    (request) => {
+      if (!request?.id) {
+        return null;
+      }
+
+      return (
+        <div
+          key={request.id}
+          className="sd-admin-app-card sd-admin-app-card--compact"
+        >
+          <div className="sd-admin-app-card__compact-main">
+            <span className="sd-admin-app-card__compact-name">
+              {request.username ||
+                request.email ||
+                "Unknown owner"}
+            </span>
+            <span className="sd-admin-app-card__compact-meta">
+              {request.currentPlan ||
+                "Unknown"}
+              {" → "}
+              {request.requestedPlan ||
+                "Unknown"}
+              {" · "}
+              {request.status ||
+                "Unknown"}
+            </span>
+          </div>
         </div>
       );
     };
@@ -505,6 +704,98 @@ export default function AdminOwnerApplications() {
       );
     };
 
+  const renderApplicationSection = ({
+    title,
+    items,
+    isPending = false,
+    emptyMessage,
+  }) => {
+    if (!loading && items.length === 0) {
+      return (
+        <section className="sd-admin-app-section">
+          <h2 className="sd-admin-app-section__title">
+            {title} (0)
+          </h2>
+          <p className="sd-admin-app-section__empty">
+            {emptyMessage}
+          </p>
+        </section>
+      );
+    }
+
+    if (isPending) {
+      return (
+        <section className="sd-admin-app-section sd-admin-app-section--pending">
+          <h2 className="sd-admin-app-section__title">
+            {title} ({items.length})
+          </h2>
+          {items.map(
+            renderApplicationCard
+          )}
+        </section>
+      );
+    }
+
+    return (
+      <details className="sd-admin-app-section sd-admin-app-section--collapsed">
+        <summary className="sd-admin-app-section__summary">
+          {title} ({items.length})
+        </summary>
+        <div className="sd-admin-app-section__body">
+          {items.map(
+            renderCompactApplicationCard
+          )}
+        </div>
+      </details>
+    );
+  };
+
+  const renderUpgradeSection = ({
+    title,
+    items,
+    isPending = false,
+    emptyMessage,
+  }) => {
+    if (!loading && items.length === 0) {
+      return (
+        <section className="sd-admin-app-section">
+          <h2 className="sd-admin-app-section__title">
+            {title} (0)
+          </h2>
+          <p className="sd-admin-app-section__empty">
+            {emptyMessage}
+          </p>
+        </section>
+      );
+    }
+
+    if (isPending) {
+      return (
+        <section className="sd-admin-app-section sd-admin-app-section--pending">
+          <h2 className="sd-admin-app-section__title">
+            {title} ({items.length})
+          </h2>
+          {items.map(
+            renderUpgradeRequestCard
+          )}
+        </section>
+      );
+    }
+
+    return (
+      <details className="sd-admin-app-section sd-admin-app-section--collapsed">
+        <summary className="sd-admin-app-section__summary">
+          {title} ({items.length})
+        </summary>
+        <div className="sd-admin-app-section__body">
+          {items.map(
+            renderCompactUpgradeRequestCard
+          )}
+        </div>
+      </details>
+    );
+  };
+
   return (
     <div
       style={{
@@ -522,124 +813,64 @@ export default function AdminOwnerApplications() {
         <p>Loading applications...</p>
       )}
 
-      <h2>
-        Pending Owner Applications (
-        {pendingApplications.length})
-      </h2>
+      {renderApplicationSection({
+        title:
+          "Pending Owner Applications",
+        items: pendingApplications,
+        isPending: true,
+        emptyMessage:
+          "No Pending Applications",
+      })}
 
-      {!loading &&
-        pendingApplications.length ===
-          0 && (
-          <p>
-            No Pending Applications
-          </p>
-        )}
+      {renderApplicationSection({
+        title:
+          "Approved Owner Applications",
+        items: approvedApplications,
+        emptyMessage:
+          "No Approved Applications",
+      })}
 
-      {pendingApplications.map(
-        renderApplicationCard
-      )}
+      {renderApplicationSection({
+        title:
+          "Denied Owner Applications",
+        items: deniedApplications,
+        emptyMessage:
+          "No Denied Applications",
+      })}
 
-      <hr />
+      {renderUpgradeSection({
+        title:
+          "Pending Owner Plan Upgrade Requests",
+        items: pendingUpgradeRequests,
+        isPending: true,
+        emptyMessage:
+          "No Pending Upgrade Requests",
+      })}
 
-      <h2>
-        Approved Owner Applications (
-        {approvedApplications.length})
-      </h2>
+      {renderUpgradeSection({
+        title:
+          "Approved Upgrade Requests",
+        items: approvedUpgradeRequests,
+        emptyMessage:
+          "No Approved Upgrade Requests",
+      })}
 
-      {!loading &&
-        approvedApplications.length ===
-          0 && (
-          <p>
-            No Approved Applications
-          </p>
-        )}
+      {renderUpgradeSection({
+        title:
+          "Rejected Upgrade Requests",
+        items: rejectedUpgradeRequests,
+        emptyMessage:
+          "No Rejected Upgrade Requests",
+      })}
 
-      {approvedApplications.map(
-        renderApplicationCard
-      )}
-
-      <hr />
-
-      <h2>
-        Denied Owner Applications (
-        {deniedApplications.length})
-      </h2>
-
-      {!loading &&
-        deniedApplications.length ===
-          0 && (
-          <p>
-            No Denied Applications
-          </p>
-        )}
-
-      {deniedApplications.map(
-        renderApplicationCard
-      )}
-
-      <hr />
-
-      <h2>
-        Pending Owner Plan Upgrade
-        Requests (
-        {pendingUpgradeRequests.length}
-        )
-      </h2>
-
-      {!loading &&
-        pendingUpgradeRequests.length ===
-          0 && (
-          <p>
-            No Pending Upgrade
-            Requests
-          </p>
-        )}
-
-      {pendingUpgradeRequests.map(
-        renderUpgradeRequestCard
-      )}
-
-      <hr />
-
-      <h2>
-        Approved Upgrade Requests (
-        {approvedUpgradeRequests.length}
-        )
-      </h2>
-
-      {!loading &&
-        approvedUpgradeRequests.length ===
-          0 && (
-          <p>
-            No Approved Upgrade
-            Requests
-          </p>
-        )}
-
-      {approvedUpgradeRequests.map(
-        renderUpgradeRequestCard
-      )}
-
-      <hr />
-
-      <h2>
-        Rejected Upgrade Requests (
-        {rejectedUpgradeRequests.length}
-        )
-      </h2>
-
-      {!loading &&
-        rejectedUpgradeRequests.length ===
-          0 && (
-          <p>
-            No Rejected Upgrade
-            Requests
-          </p>
-        )}
-
-      {rejectedUpgradeRequests.map(
-        renderUpgradeRequestCard
-      )}
+      <OwnerApplicationDetailsModal
+        application={
+          selectedApplication
+        }
+        onClose={() =>
+          setSelectedApplication(null)
+        }
+      />
     </div>
   );
 }

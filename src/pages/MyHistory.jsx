@@ -17,10 +17,19 @@ import PageNav from "../components/PageNav";
 import SeasonCountdown from "../components/SeasonCountdown";
 import {
   formatBreakdown,
+  formatBreakdownDisplay,
   formatMatchup,
+  getBreakdownClass,
+  getWeeklyTotalClass,
 } from "../utils/formatters";
+import {
+  normalizeWeeklyMvpRecord,
+} from "../utils/weeklyMvp";
 
-export default function MyHistory() {
+export default function MyHistory({
+  leagueId = null,
+  embedded = false,
+}) {
   const [history, setHistory] =
     useState([]);
 
@@ -33,7 +42,7 @@ export default function MyHistory() {
 
   useEffect(() => {
     loadHistory();
-  }, []);
+  }, [leagueId]);
 
   const loadHistory = async () => {
     try {
@@ -52,13 +61,20 @@ export default function MyHistory() {
       const snapshot =
         await getDocs(q);
 
-      const data =
+      let data =
         snapshot.docs.map(
           (doc) => ({
             id: doc.id,
             ...doc.data(),
           })
         );
+
+      if (leagueId) {
+        data = data.filter(
+          (item) =>
+            item.leagueId === leagueId
+        );
+      }
 
       data.sort(
         (a, b) =>
@@ -76,16 +92,18 @@ export default function MyHistory() {
 
       setHistory(data);
 
-      const leagueIds = [
-        ...new Set(
-          data
-            .map(
-              (item) =>
-                item.leagueId
-            )
-            .filter(Boolean)
-        ),
-      ];
+      const leagueIds = leagueId
+        ? [leagueId]
+        : [
+            ...new Set(
+              data
+                .map(
+                  (item) =>
+                    item.leagueId
+                )
+                .filter(Boolean)
+            ),
+          ];
 
       const mvpKeySet =
         new Set();
@@ -106,15 +124,25 @@ export default function MyHistory() {
 
               for (const mvpDoc of mvpSnapshot.docs) {
                 const mvpData =
-                  mvpDoc.data();
+                  normalizeWeeklyMvpRecord(
+                    mvpDoc.data()
+                  );
 
-                if (
-                  mvpData.memberId ===
-                  auth.currentUser
-                    .uid
-                ) {
+                if (!mvpData) {
+                  continue;
+                }
+
+                const isWinner =
+                  mvpData.winners.some(
+                    (winner) =>
+                      winner.memberId ===
+                      auth.currentUser
+                        .uid
+                  );
+
+                if (isWinner) {
                   mvpKeySet.add(
-                    `${leagueId}-${mvpData.week}`
+                    `${leagueId}-${String(mvpData.week)}`
                   );
                 }
               }
@@ -206,6 +234,16 @@ export default function MyHistory() {
   }, [weekGroups]);
 
   if (loading) {
+    if (embedded) {
+      return (
+        <div className="sd-stadium-panel">
+          <h2 className="sd-heading sd-heading--md">
+            Loading season progress...
+          </h2>
+        </div>
+      );
+    }
+
     return (
       <div
         style={{
@@ -224,20 +262,12 @@ export default function MyHistory() {
     );
   }
 
-  return (
-    <div
-      style={{
-        maxWidth: "1000px",
-        margin: "40px auto",
-        textAlign: "center",
-      }}
-    >
-      <PageNav />
-
-      <SeasonCountdown />
+  const content = (
+    <>
+      {!embedded && <SeasonCountdown />}
 
       <h1>
-        📈 Season Progress
+        📈 {leagueId ? "League History" : "Season Progress"}
       </h1>
 
       <div
@@ -303,7 +333,27 @@ export default function MyHistory() {
       )}
 
       {weekGroups.map(
-        ([week, entries]) => (
+        ([week, entries]) => {
+          const weekTotal =
+            entries.reduce(
+              (sum, item) =>
+                sum +
+                Number(
+                  item.points || 0
+                ),
+              0
+            );
+
+          const weekHasMvp =
+            entries.some(
+              (item) =>
+                item.leagueId &&
+                mvpWeeks.has(
+                  `${item.leagueId}-${String(week)}`
+                )
+            );
+
+          return (
           <div
             key={week}
             style={{
@@ -328,6 +378,25 @@ export default function MyHistory() {
               Week {week}
             </h3>
 
+            <div
+              className={`sd-weekly-total-card ${getWeeklyTotalClass(
+                weekTotal
+              )}`}
+            >
+              🏆 Weekly Total: {weekTotal} Points
+              {weekHasMvp && (
+                <span
+                  style={{
+                    marginLeft: "12px",
+                    color: "#f57f17",
+                    fontWeight: "bold",
+                  }}
+                >
+                  🏆 Weekly MVP
+                </span>
+              )}
+            </div>
+
             {entries.map((item) => {
               const breakdownLines =
                 formatBreakdown(
@@ -337,7 +406,7 @@ export default function MyHistory() {
               const isMvp =
                 item.leagueId &&
                 mvpWeeks.has(
-                  `${item.leagueId}-${item.week}`
+                  `${item.leagueId}-${String(item.week)}`
                 );
 
               return (
@@ -408,22 +477,20 @@ export default function MyHistory() {
 
                   {breakdownLines.length >
                     0 && (
-                    <ul
-                      style={{
-                        margin: 0,
-                        paddingLeft:
-                          "20px",
-                        color: "#444",
-                      }}
-                    >
+                    <ul className="sd-breakdown-list">
                       {breakdownLines.map(
                         (line) => (
                           <li
                             key={
                               line
                             }
+                            className={getBreakdownClass(
+                              line
+                            )}
                           >
-                            {line}
+                            {formatBreakdownDisplay(
+                              line
+                            )}
                           </li>
                         )
                       )}
@@ -433,8 +500,30 @@ export default function MyHistory() {
               );
             })}
           </div>
-        )
+          );
+        }
       )}
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <div className="sd-stadium-panel sd-stack sd-stack--lg">
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={{
+        maxWidth: "1000px",
+        margin: "40px auto",
+        textAlign: "center",
+      }}
+    >
+      <PageNav />
+      {content}
     </div>
   );
 }

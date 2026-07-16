@@ -1,516 +1,456 @@
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import {
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+
+import {
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 
 import {
   collection,
-  getDocs,
-  getDoc,
-  updateDoc,
-  deleteDoc,
-  doc,
-  query,
-  where,
-  serverTimestamp
+  onSnapshot,
 } from "firebase/firestore";
 
 import {
   auth,
-  db
+  db,
 } from "../firebase";
 
 import PageNav from "../components/PageNav";
-import { useMissionControl } from "../hooks/useMissionControl";
+import Logo from "../components/common/Logo";
+import LeagueReviewPanel from "../components/admin/LeagueReviewPanel";
+import {
+  Badge,
+  Button,
+} from "../components/ui";
+import OfficialLeagueBadge from "../components/OfficialLeagueBadge";
+import { isAdminUser } from "../utils/admin";
+import { isOfficialLeague } from "../utils/officialLeague";
+import {
+  fetchOwnerUsername,
+  formatLeagueCreatedDate,
+  formatLeagueTypeLabel,
+  getLeagueModerationStatus,
+  leagueMatchesSearch,
+  LEAGUE_STATUS_ACTIVE,
+  LEAGUE_STATUS_DELETED,
+  LEAGUE_STATUS_SUSPENDED,
+} from "../utils/leagueModeration";
+import {
+  getLeagueStatusBadge,
+} from "../utils/leagueModerationUi";
+
+const STATUS_TABS = [
+  { id: "all", label: "All" },
+  {
+    id: LEAGUE_STATUS_ACTIVE,
+    label: "Active",
+  },
+  {
+    id: LEAGUE_STATUS_SUSPENDED,
+    label: "Suspended",
+  },
+  {
+    id: LEAGUE_STATUS_DELETED,
+    label: "Deleted",
+  },
+];
 
 export default function AdminManage() {
   const navigate = useNavigate();
-
-  const [deleteRequests, setDeleteRequests] =
+  const [searchParams] =
+    useSearchParams();
+  const [leagues, setLeagues] =
     useState([]);
-
-  const { leagues } = useMissionControl();
+  const [ownerNames,
+    setOwnerNames] =
+    useState({});
+  const [loading, setLoading] =
+    useState(true);
+  const [activeTab, setActiveTab] =
+    useState("all");
+  const [searchTerm,
+    setSearchTerm] =
+    useState("");
+  const [reviewLeague,
+    setReviewLeague] =
+    useState(null);
+  const [reviewOwnerName,
+    setReviewOwnerName] =
+    useState("");
 
   useEffect(() => {
-    loadManageData();
+    const unsubscribe =
+      onSnapshot(
+        collection(db, "leagues"),
+        async (snapshot) => {
+          const leaguesData =
+            snapshot.docs.map(
+              (leagueDoc) => ({
+                id: leagueDoc.id,
+                ...leagueDoc.data(),
+              })
+            );
+
+          setLeagues(leaguesData);
+
+          const names = {};
+
+          await Promise.all(
+            leaguesData.map(
+              async (league) => {
+                names[league.id] =
+                  await fetchOwnerUsername(
+                    league
+                  );
+              }
+            )
+          );
+
+          setOwnerNames(names);
+          setLoading(false);
+        },
+        (error) => {
+          console.error(error);
+          setLoading(false);
+        }
+      );
+
+    return () => unsubscribe();
   }, []);
 
-  const loadManageData = async () => {
-    try {
-      const deleteSnapshot =
-        await getDocs(
-          collection(
-            db,
-            "deleteRequests"
+  const statusCounts =
+    useMemo(() => {
+      const counts = {
+        all: leagues.length,
+        [LEAGUE_STATUS_ACTIVE]: 0,
+        [LEAGUE_STATUS_SUSPENDED]: 0,
+        [LEAGUE_STATUS_DELETED]: 0,
+      };
+
+      for (const league of leagues) {
+        const status =
+          getLeagueModerationStatus(
+            league
+          );
+        counts[status] += 1;
+      }
+
+      return counts;
+    }, [leagues]);
+
+  const filteredLeagues =
+    useMemo(() => {
+      return leagues
+        .filter((league) => {
+          const status =
+            getLeagueModerationStatus(
+              league
+            );
+
+          if (
+            activeTab !== "all" &&
+            status !== activeTab
+          ) {
+            return false;
+          }
+
+          return leagueMatchesSearch(
+            league,
+            ownerNames[league.id],
+            searchTerm
+          );
+        })
+        .sort((a, b) =>
+          (
+            a.leagueName || ""
+          ).localeCompare(
+            b.leagueName || ""
           )
         );
+    }, [
+      leagues,
+      activeTab,
+      searchTerm,
+      ownerNames,
+    ]);
 
-      setDeleteRequests(
-        deleteSnapshot.docs.map(
-          (doc) => ({
-            id: doc.id,
-            ...doc.data(),
-          })
-        )
-      );
-    } catch (error) {
-      console.error(error);
-      setDeleteRequests([]);
-    }
+  const openReview = (
+    league
+  ) => {
+    setReviewLeague(league);
+    setReviewOwnerName(
+      ownerNames[league.id] ||
+        "Unknown"
+    );
   };
 
-  const approveDeleteRequest =
-    async (request) => {
-      try {
-        const leagueRef = doc(
-          db,
-          "leagues",
-          request.leagueId
-        );
+  useEffect(() => {
+    const reviewLeagueId =
+      searchParams.get("review");
 
-        const leagueSnap =
-          await getDoc(leagueRef);
+    if (
+      !reviewLeagueId ||
+      loading
+    ) {
+      return;
+    }
 
-        if (!leagueSnap.exists()) {
-          throw new Error(
-            "League not found"
-          );
-        }
+    const league = leagues.find(
+      (item) =>
+        item.id === reviewLeagueId
+    );
 
-        const league =
-          leagueSnap.data();
+    if (
+      league &&
+      reviewLeague?.id !==
+        reviewLeagueId
+    ) {
+      openReview(league);
+    }
+  }, [
+    searchParams,
+    leagues,
+    loading,
+    ownerNames,
+    reviewLeague?.id,
+  ]);
 
-        if (
-          league.owner !==
-          request.ownerEmail
-        ) {
-          throw new Error(
-            "Owner mismatch"
-          );
-        }
+  const handleLeagueUpdated = (
+    deletedLeagueId
+  ) => {
+    if (deletedLeagueId) {
+      setLeagues((current) =>
+        current.filter(
+          (league) =>
+            league.id !==
+            deletedLeagueId
+        )
+      );
+      setReviewLeague(null);
+      return;
+    }
 
-        if (league.isAdminLeague) {
-          throw new Error(
-            "Cannot delete admin league"
-          );
-        }
-
-        const memberCount =
-          league.members?.length || 0;
-
-        if (memberCount >= 10) {
-          throw new Error(
-            "League has too many members"
-          );
-        }
-
-        const membersSnapshot =
-          await getDocs(
-            collection(
-              db,
-              "leagues",
-              request.leagueId,
-              "members"
-            )
-          );
-
-        for (const memberDoc of membersSnapshot.docs) {
-          await deleteDoc(
-            memberDoc.ref
-          );
-        }
-
-        const announcementsSnapshot =
-          await getDocs(
-            collection(
-              db,
-              "leagues",
-              request.leagueId,
-              "announcements"
-            )
-          );
-
-        for (const announcementDoc of announcementsSnapshot.docs) {
-          await deleteDoc(
-            announcementDoc.ref
-          );
-        }
-
-        const activitySnapshot =
-          await getDocs(
-            collection(
-              db,
-              "leagues",
-              request.leagueId,
-              "activity"
-            )
-          );
-
-        for (const activityDoc of activitySnapshot.docs) {
-          await deleteDoc(
-            activityDoc.ref
-          );
-        }
-
-        const weeklyMVPsSnapshot =
-          await getDocs(
-            collection(
-              db,
-              "leagues",
-              request.leagueId,
-              "weeklyMVPs"
-            )
-          );
-
-        for (const mvpDoc of weeklyMVPsSnapshot.docs) {
-          await deleteDoc(
-            mvpDoc.ref
-          );
-        }
-
-        const recordsSnapshot =
-          await getDocs(
-            collection(
-              db,
-              "leagues",
-              request.leagueId,
-              "records"
-            )
-          );
-
-        for (const recordDoc of recordsSnapshot.docs) {
-          await deleteDoc(
-            recordDoc.ref
-          );
-        }
-
-        const weeklyScoresSnapshot =
-          await getDocs(
-            query(
-              collection(
-                db,
-                "weeklyScores"
-              ),
-              where(
-                "leagueId",
-                "==",
-                request.leagueId
-              )
-            )
-          );
-
-        for (const weeklyScoreDoc of weeklyScoresSnapshot.docs) {
-          await deleteDoc(
-            weeklyScoreDoc.ref
-          );
-        }
-
-        await deleteDoc(leagueRef);
-
-        await updateDoc(
-          doc(
-            db,
-            "deleteRequests",
-            request.id
-          ),
-          {
-            status: "Completed",
-            deletedAt:
-              serverTimestamp(),
-          }
-        );
-
-        loadManageData();
-      } catch (error) {
-        console.error(error);
+    setReviewLeague((current) => {
+      if (!current) {
+        return null;
       }
-    };
 
-  const rejectDeleteRequest =
-    async (request) => {
-      try {
-        await updateDoc(
-          doc(
-            db,
-            "deleteRequests",
-            request.id
-          ),
-          {
-            status: "Rejected",
-          }
+      const refreshed =
+        leagues.find(
+          (league) =>
+            league.id ===
+            current.id
         );
 
-        loadManageData();
-      } catch (error) {
-        console.error(error);
-      }
-    };
+      return refreshed || current;
+    });
+  };
 
   if (
-    auth.currentUser?.email !==
-    "kingarnett87@gmail.com"
+    !isAdminUser(
+      auth.currentUser
+    )
   ) {
     return (
-      <div
-        style={{
-          textAlign: "center",
-          marginTop: "50px",
-        }}
-      >
+      <div className="sd-page-center">
         <h1>Access Denied</h1>
       </div>
     );
   }
 
-  const deletedLeagues =
-    deleteRequests.filter(
-      (request) =>
-        request.status === "Completed"
-    );
-
-  const pendingDeleteRequests =
-    deleteRequests.filter(
-      (request) =>
-        request.status === "Pending"
-    );
-
-  const rejectedDeleteRequests =
-    deleteRequests.filter(
-      (request) =>
-        request.status === "Rejected"
-    );
-
-  const renderLeagueCard =
-    (league, statusBadge) => (
-      <div
-        key={league.id}
-        style={{
-          border: "1px solid #ccc",
-          borderRadius: "10px",
-          padding: "20px",
-          marginBottom: "20px",
-        }}
-      >
-        <h3>
-          {league.leagueName}{" "}
-          {statusBadge}
-        </h3>
-
-        <p>
-          <strong>Owner:</strong>{" "}
-          {league.owner}
-        </p>
-
-        <p>
-          <strong>Members:</strong>{" "}
-          {league.members?.length || 0}
-        </p>
-
-        <p>
-          <strong>Code:</strong>{" "}
-          {league.leagueCode}
-        </p>
-
-        <button
-          onClick={() =>
-            navigate(
-              `/admin/league/${league.id}`
-            )
-          }
-          style={{
-            marginTop: "10px",
-            padding: "10px 18px",
-            cursor: "pointer",
-          }}
-        >
-          👀 View League
-        </button>
-      </div>
-    );
-
-  const renderDeletedLeagueCard =
-    (request) => (
-      <div
-        key={request.id}
-        style={{
-          border: "1px solid #ccc",
-          borderRadius: "10px",
-          padding: "20px",
-          marginBottom: "20px",
-        }}
-      >
-        <h3>
-          {request.leagueName} 🔴 Deleted
-        </h3>
-
-        <p>
-          <strong>Owner:</strong>{" "}
-          {request.ownerEmail}
-        </p>
-
-        <p>
-          <strong>Status:</strong>{" "}
-          {request.status}
-        </p>
-
-        {request.reason && (
-          <p>
-            <strong>Reason:</strong>{" "}
-            {request.reason}
-          </p>
-        )}
-      </div>
-    );
-
   return (
-    <div
-      style={{
-        maxWidth: "1200px",
-        margin: "40px auto",
-      }}
-    >
+    <div className="sd-moderation-page">
       <PageNav />
 
-      <h1>🛠️ League Management</h1>
+      <div className="sd-page-brand">
+        <Logo
+          size="page"
+          glow
+        />
+        <div>
+          <h1 className="sd-page-brand__title">
+            League Moderation Center
+          </h1>
+          <p className="sd-page-brand__subtitle">
+            Review, suspend, restore, and
+            permanently delete leagues.
+          </p>
+        </div>
+      </div>
 
-      <button
-        onClick={() =>
-          navigate("/admin-member-sync")
-        }
-        style={{
-          marginBottom: "20px",
-          padding: "10px 20px",
-          cursor: "pointer",
-        }}
-      >
-        🔧 Member Sync Repair
-      </button>
-
-      <hr />
-
-      <h2>🏈 Leagues</h2>
-
-      <h3>Active Leagues ({leagues.length})</h3>
-
-      {leagues.length === 0 && (
-        <p>No Active Leagues</p>
-      )}
-
-      {leagues.map((league) =>
-        renderLeagueCard(
-          league,
-          "🟢 Active"
-        )
-      )}
-
-      <h3>Deleted Leagues ({deletedLeagues.length})</h3>
-
-      {deletedLeagues.length === 0 && (
-        <p>No Deleted Leagues</p>
-      )}
-
-      {deletedLeagues.map(
-        renderDeletedLeagueCard
-      )}
-
-      <hr />
-
-      <h2>🗑️ League Delete Requests</h2>
-
-      <h3>Pending ({pendingDeleteRequests.length})</h3>
-
-      {pendingDeleteRequests.length === 0 && (
-        <p>No Pending Delete Requests</p>
-      )}
-
-      {pendingDeleteRequests.map(
-        (request) => (
-          <div
-            key={request.id}
-            style={{
-              border: "1px solid #ccc",
-              borderRadius: "10px",
-              padding: "20px",
-              marginBottom: "20px",
-            }}
-          >
-            <h3>{request.leagueName}</h3>
-
-            <p>
-              <strong>Owner:</strong>{" "}
-              {request.ownerEmail}
-            </p>
-
-            <p>
-              <strong>Status:</strong>{" "}
-              {request.status}
-            </p>
-
-            <p>
-              <strong>Reason:</strong>
-            </p>
-
-            <p>{request.reason}</p>
-
+      <div className="sd-moderation-toolbar">
+        <div className="sd-moderation-tabs">
+          {STATUS_TABS.map((tab) => (
             <button
+              key={tab.id}
+              type="button"
+              className={`sd-moderation-tabs__tab ${
+                activeTab === tab.id
+                  ? "sd-moderation-tabs__tab--active"
+                  : ""
+              }`}
               onClick={() =>
-                approveDeleteRequest(
-                  request
-                )
+                setActiveTab(tab.id)
               }
             >
-              Approve
+              {tab.label} (
+              {statusCounts[tab.id] ??
+                statusCounts.all}
+              )
             </button>
+          ))}
+        </div>
 
-            <button
-              onClick={() =>
-                rejectDeleteRequest(
-                  request
-                )
-              }
-              style={{ marginLeft: "10px" }}
-            >
-              Reject
-            </button>
-          </div>
-        )
+        <input
+          className="sd-input sd-moderation-search"
+          type="search"
+          placeholder="Search league name, owner username, or email"
+          value={searchTerm}
+          onChange={(event) =>
+            setSearchTerm(
+              event.target.value
+            )
+          }
+        />
+      </div>
+
+      {loading && (
+        <p className="sd-text sd-text--muted">
+          Loading leagues...
+        </p>
       )}
 
-      <h3>Rejected ({rejectedDeleteRequests.length})</h3>
-
-      {rejectedDeleteRequests.length === 0 && (
-        <p>No Rejected Delete Requests</p>
-      )}
-
-      {rejectedDeleteRequests.map(
-        (request) => (
-          <div
-            key={request.id}
-            style={{
-              border: "1px solid #ccc",
-              borderRadius: "10px",
-              padding: "20px",
-              marginBottom: "20px",
-            }}
-          >
-            <h3>{request.leagueName}</h3>
-
-            <p>
-              <strong>Owner:</strong>{" "}
-              {request.ownerEmail}
+      {!loading &&
+        filteredLeagues.length ===
+          0 && (
+          <div className="sd-moderation-empty sd-stadium-panel">
+            <p className="sd-text">
+              No leagues match this
+              filter.
             </p>
-
-            <p>
-              <strong>Status:</strong>{" "}
-              {request.status}
-            </p>
-
-            {request.reason && (
-              <p>
-                <strong>Reason:</strong>{" "}
-                {request.reason}
-              </p>
-            )}
           </div>
-        )
+        )}
+
+      <div className="sd-moderation-grid">
+        {filteredLeagues.map(
+          (league) => {
+            const statusBadge =
+              getLeagueStatusBadge(
+                league
+              );
+            const ownerUsername =
+              ownerNames[league.id] ||
+              "Unknown";
+
+            return (
+              <div
+                key={league.id}
+                className="sd-moderation-card sd-stadium-panel"
+              >
+                <div className="sd-moderation-card__header">
+                  <h3 className="sd-moderation-card__title">
+                    <span>{league.leagueName}</span>
+                    {isOfficialLeague(league) && (
+                      <>
+                        {" "}
+                        <OfficialLeagueBadge />
+                      </>
+                    )}
+                  </h3>
+                  <Badge
+                    variant={
+                      statusBadge.variant
+                    }
+                  >
+                    {statusBadge.label}
+                  </Badge>
+                </div>
+
+                <div className="sd-moderation-card__meta">
+                  <p>
+                    <strong>
+                      Owner:
+                    </strong>{" "}
+                    {ownerUsername}
+                  </p>
+                  <p className="sd-text sd-text--muted sd-text--sm">
+                    {league.owner}
+                  </p>
+                  <p>
+                    <strong>
+                      Members:
+                    </strong>{" "}
+                    {league.members
+                      ?.length || 0}
+                  </p>
+                  <p>
+                    <strong>
+                      Type:
+                    </strong>{" "}
+                    {formatLeagueTypeLabel(
+                      league
+                    )}
+                  </p>
+                  <p>
+                    <strong>
+                      Created:
+                    </strong>{" "}
+                    {formatLeagueCreatedDate(
+                      league.createdAt
+                    )}
+                  </p>
+                </div>
+
+                <div className="sd-moderation-card__actions">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      navigate(
+                        `/admin/league/${league.id}`
+                      )
+                    }
+                  >
+                    👁 View League
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      openReview(
+                        league
+                      )
+                    }
+                  >
+                    👀 Review League
+                  </Button>
+                </div>
+              </div>
+            );
+          }
+        )}
+      </div>
+
+      {reviewLeague && (
+        <LeagueReviewPanel
+          league={reviewLeague}
+          ownerUsername={
+            reviewOwnerName
+          }
+          adminEmail={
+            auth.currentUser?.email
+          }
+          onClose={() =>
+            setReviewLeague(null)
+          }
+          onUpdated={
+            handleLeagueUpdated
+          }
+        />
       )}
     </div>
   );

@@ -14,6 +14,20 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import { auth, db } from "../firebase";
+import Logo from "../components/common/Logo";
+import {
+  validateUsername,
+  USERNAME_HELPER_TEXT,
+} from "../utils/usernameValidation";
+import {
+  OFFENSIVE_LANGUAGE_MESSAGE,
+} from "../utils/contentSafety";
+import {
+  resolvePostAuthDestination,
+} from "../utils/onboardingRouting";
+import {
+  buildNewUserSubscriptionFields,
+} from "../utils/subscriptionDefaults";
 
 export default function Register() {
   const navigate = useNavigate();
@@ -99,47 +113,16 @@ export default function Register() {
 
       setError("");
 
-      if (
-        username.length < 6
-      ) {
-        setError(
-          "Username must be at least 6 characters."
-        );
-        return;
-      }
-
-      if (
-        username.length > 20
-      ) {
-        setError(
-          "Username must be 20 characters or less."
-        );
-        return;
-      }
-
-      const usernameRegex =
-        /^[A-Za-z0-9_]+$/;
-
-      if (
-        !usernameRegex.test(
+      const usernameValidation =
+        validateUsername(
           username
-        )
-      ) {
-        setError(
-          "Username may only contain letters, numbers and underscores."
         );
-        return;
-      }
 
       if (
-        (
-          username.match(
-            /\d/g
-          ) || []
-        ).length < 2
+        !usernameValidation.valid
       ) {
         setError(
-          "Username must contain at least 2 numbers."
+          usernameValidation.error
         );
         return;
       }
@@ -217,7 +200,8 @@ export default function Register() {
             userCredential.user.uid
           ),
           {
-            username,
+            username:
+              usernameValidation.trimmed,
             email,
             city,
             state,
@@ -245,14 +229,7 @@ export default function Register() {
 
             leagueCount: 0,
 
-            subscriptionStatus:
-              "None",
-
-            subscriptionStart:
-              null,
-
-            subscriptionEnd:
-              null,
+            ...buildNewUserSubscriptionFields(),
 
             // Stats
             championships: 0,
@@ -263,14 +240,27 @@ export default function Register() {
 
             badges: [],
 
+            officialLeaguePicksConfirmed: false,
+            hasCompletedOfficialPicks: false,
+            officialLeagueCompleted: false,
+            officialLeagueJoined: false,
+            officialLeaguePickDate: null,
+
             createdAt:
               serverTimestamp()
           }
         );
 
-        navigate(
-          "/dashboard"
-        );
+        const destination =
+          await resolvePostAuthDestination(
+            {
+              uid: userCredential
+                .user.uid,
+              email,
+            }
+          );
+
+        navigate(destination);
       } catch (err) {
         console.error(err);
 
@@ -281,199 +271,163 @@ export default function Register() {
     };
 
   return (
-    <div
-      style={{
-        maxWidth: "600px",
-        margin: "50px auto",
-        textAlign: "center"
-      }}
-    >
+    <div className="sd-auth-page">
       <button
+        type="button"
+        className="sd-auth-back"
         onClick={() =>
           navigate("/")
         }
-        style={{
-          padding:
-            "10px 20px",
-          marginBottom:
-            "20px",
-          cursor:
-            "pointer"
-        }}
       >
         ← Back To Home
       </button>
 
-      <h1>
-        🏈 Create Saturday Dynasty Account
-      </h1>
-
-      <p>
-        Build Your Dynasty.
-        Rule Saturdays.
-      </p>
-
-      {error && (
-        <p
-          style={{
-            color: "red"
-          }}
-        >
-          {error}
-        </p>
-      )}
-
-      <form
-        onSubmit={
-          handleRegister
-        }
-      >
-        <input
-          type="text"
-          placeholder="Username"
-          value={username}
-          onChange={(e) =>
-            setUsername(
-              e.target.value
-            )
-          }
-          style={{
-            width: "300px",
-            padding: "10px"
-          }}
+      <div className="sd-auth-page__brand">
+        <Logo
+          size="auth"
+          glow
+          showName
+          showTagline
         />
+      </div>
 
-        <br /><br />
-
-        <input
-          type="text"
-          placeholder="City"
-          value={city}
-          onChange={(e) =>
-            setCity(
-              e.target.value
-            )
-          }
-          style={{
-            width: "300px",
-            padding: "10px"
-          }}
-        />
-
-        <br /><br />
-
-        <select
-          value={state}
-          onChange={(e) =>
-            setState(
-              e.target.value
-            )
-          }
-          style={{
-            width: "325px",
-            padding: "10px"
-          }}
-        >
-          <option value="">
-            Select State
-          </option>
-
-          {states.map(
-            (stateName) => (
-              <option
-                key={
-                  stateName
-                }
-                value={
-                  stateName
-                }
-              >
-                {
-                  stateName
-                }
-              </option>
-            )
-          )}
-        </select>
-
-        <br /><br />
-
-        <input
-          type="email"
-          placeholder="Email"
-          value={email}
-          onChange={(e) =>
-            setEmail(
-              e.target.value
-            )
-          }
-          style={{
-            width: "300px",
-            padding: "10px"
-          }}
-        />
-
-        <br /><br />
-
-        <input
-          type="password"
-          placeholder="Password"
-          value={password}
-          onChange={(e) =>
-            setPassword(
-              e.target.value
-            )
-          }
-          style={{
-            width: "300px",
-            padding: "10px"
-          }}
-        />
-
-        <br /><br />
-
-        <input
-          type="password"
-          placeholder="Confirm Password"
-          value={
-            confirmPassword
-          }
-          onChange={(e) =>
-            setConfirmPassword(
-              e.target.value
-            )
-          }
-          style={{
-            width: "300px",
-            padding: "10px"
-          }}
-        />
-
-        <br /><br />
-
-        <button
-          type="submit"
-          style={{
-            padding:
-              "10px 20px",
-            cursor:
-              "pointer"
-          }}
-        >
+      <div className="sd-auth-card">
+        <h2>
           Create Account
-        </button>
-      </form>
+        </h2>
 
-      <br />
+        <p className="sd-text sd-text--muted">
+          Build Your Dynasty.
+          Rule Saturdays.
+        </p>
 
-      <p>
-        Username Rules
+        {error && (
+          <p
+            className="sd-alert sd-alert--error"
+            style={{ marginBottom: "var(--sd-space-md)" }}
+          >
+            {error}
+          </p>
+        )}
+
+        <form
+          onSubmit={
+            handleRegister
+          }
+        >
+          <input
+            type="text"
+            placeholder="Username"
+            value={username}
+            onChange={(e) =>
+              setUsername(
+                e.target.value
+              )
+            }
+            maxLength={20}
+          />
+
+          <p className="sd-text sd-text--sm sd-text--muted">
+            {USERNAME_HELPER_TEXT}
+          </p>
+          <p className="sd-text sd-text--sm sd-text--muted">
+            {OFFENSIVE_LANGUAGE_MESSAGE}
+          </p>
+
+          <input
+            type="text"
+            placeholder="City"
+            value={city}
+            onChange={(e) =>
+              setCity(
+                e.target.value
+              )
+            }
+          />
+
+          <select
+            value={state}
+            onChange={(e) =>
+              setState(
+                e.target.value
+              )
+            }
+          >
+            <option value="">
+              Select State
+            </option>
+
+            {states.map(
+              (stateName) => (
+                <option
+                  key={
+                    stateName
+                  }
+                  value={
+                    stateName
+                  }
+                >
+                  {
+                    stateName
+                  }
+                </option>
+              )
+            )}
+          </select>
+
+          <input
+            type="email"
+            placeholder="Email"
+            value={email}
+            onChange={(e) =>
+              setEmail(
+                e.target.value
+              )
+            }
+          />
+
+          <input
+            type="password"
+            placeholder="Password"
+            value={password}
+            onChange={(e) =>
+              setPassword(
+                e.target.value
+              )
+            }
+          />
+
+          <input
+            type="password"
+            placeholder="Confirm Password"
+            value={
+              confirmPassword
+            }
+            onChange={(e) =>
+              setConfirmPassword(
+                e.target.value
+              )
+            }
+          />
+
+          <button
+            type="submit"
+          >
+            Create Account
+          </button>
+        </form>
+
         <br />
-        6-20 Characters
-        <br />
-        Letters, Numbers,
-        Underscores Only
-      </p>
+
+        <p className="sd-text sd-text--muted sd-text--sm">
+          Username Rules
+          <br />
+          6-20 Characters
+          <br />
+          Letters, Numbers,
+          Underscores Only
+        </p>
+      </div>
     </div>
   );
 }

@@ -5,7 +5,9 @@ import {
 
 import { useSystemMode } from "../hooks/useSystemMode";
 
-export default function SeasonCountdown() {
+export default function SeasonCountdown({
+  compact = false,
+}) {
   const { isBetaMode, loading } =
     useSystemMode();
 
@@ -83,30 +85,35 @@ export default function SeasonCountdown() {
     return null;
   }
 
+  if (compact) {
+    return (
+      <div className="sd-m-dash-card sd-m-dash-card--season">
+        <p className="sd-m-dash-card__title">
+          🏈 Season Kickoff
+        </p>
+        <p className="sd-m-dash-card__meta">
+          {timeLeft.days || 0}d{" "}
+          {timeLeft.hours || 0}h{" "}
+          {timeLeft.minutes || 0}m · Aug 29,
+          2026
+        </p>
+      </div>
+    );
+  }
+
   return (
-    <div
-      style={{
-        border: "2px solid #ccc",
-        borderRadius: "12px",
-        padding: "20px",
-        marginBottom: "25px",
-        textAlign: "center",
-      }}
-    >
-      <h2>
+    <div className="sd-card sd-card--gold">
+      <h2 className="sd-heading sd-heading--md">
         🏈 Season Kickoff Countdown
       </h2>
-
-      <h3>
-        {timeLeft.days || 0} Days •{" "}
-        {timeLeft.hours || 0} Hours •{" "}
-        {timeLeft.minutes || 0} Minutes •{" "}
+      <h3 className="sd-heading sd-heading--sm sd-text--gold">
+        {timeLeft.days || 0} Days ·{" "}
+        {timeLeft.hours || 0} Hours ·{" "}
+        {timeLeft.minutes || 0} Minutes ·{" "}
         {timeLeft.seconds || 0} Seconds
       </h3>
-
-      <p>
-        Saturday, August 29,
-        2026 • 12:00 PM
+      <p className="sd-text sd-text--muted">
+        Saturday, August 29, 2026 · 12:00 PM
       </p>
     </div>
   );

@@ -6,7 +6,8 @@ import {
 
 import {
   useParams,
-  Navigate
+  Navigate,
+  Link,
 } from "react-router-dom";
 
 import {
@@ -17,13 +18,16 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
+import {
+  sanitizePublicLabel,
+} from "../utils/publicDisplay";
 import PageNav from "../components/PageNav";
 import AdminReadOnlyBanner from "../components/AdminReadOnlyBanner";
 import {
   formatBreakdown,
   formatMatchup,
 } from "../utils/formatters";
-import { isAdminUser } from "../utils/planPermissions";
+import { isAdminUser } from "../utils/admin";
 
 export default function AdminLeagueHistory() {
   const { leagueId } = useParams();
@@ -65,9 +69,11 @@ export default function AdminLeagueHistory() {
             memberDoc.data();
 
           names[memberDoc.id] =
-            member.username ||
-            member.email ||
-            memberDoc.id;
+            sanitizePublicLabel(
+              member.username ||
+                member.email,
+              memberDoc.id
+            );
         }
       );
 
@@ -148,16 +154,10 @@ export default function AdminLeagueHistory() {
 
   if (loading) {
     return (
-      <div
-        style={{
-          maxWidth: "1000px",
-          margin: "40px auto",
-          textAlign: "center",
-        }}
-      >
+      <div className="sd-moderation-page">
         <PageNav />
         <AdminReadOnlyBanner />
-        <p>
+        <p className="sd-text sd-text--muted">
           Loading league history...
         </p>
       </div>
@@ -165,140 +165,92 @@ export default function AdminLeagueHistory() {
   }
 
   return (
-    <div
-      style={{
-        maxWidth: "1000px",
-        margin: "40px auto",
-        textAlign: "center",
-      }}
-    >
+    <div className="sd-moderation-page">
       <PageNav />
 
       <AdminReadOnlyBanner />
 
-      <h1>
-        📈 League History
-      </h1>
+      <div className="sd-stadium-panel">
+        <h1 className="sd-heading sd-heading--lg">
+          📈 League History
+        </h1>
 
-      {history.length === 0 && (
-        <p>
-          No scored weeks recorded
-          for this league yet.
-        </p>
-      )}
+        {history.length === 0 && (
+          <p className="sd-text sd-text--muted">
+            No scored weeks recorded
+            for this league yet.
+          </p>
+        )}
 
-      {weekGroups.map(
-        ([week, entries]) => (
-          <div
-            key={week}
-            style={{
-              border:
-                "1px solid #ccc",
-              borderRadius:
-                "12px",
-              padding:
-                "20px",
-              marginBottom:
-                "20px",
-              textAlign: "left",
-            }}
-          >
-            <h3
-              style={{
-                marginTop: 0,
-                textAlign:
-                  "center",
-              }}
+        {weekGroups.map(
+          ([week, entries]) => (
+            <div
+              key={week}
+              className="sd-admin-history-week"
             >
-              Week {week}
-            </h3>
+              <h3 className="sd-admin-history-week__title">
+                Week {week}
+              </h3>
 
-            {entries.map((item) => {
-              const breakdownLines =
-                formatBreakdown(
-                  item.breakdown
-                );
+              {entries.map((item) => {
+                const breakdownLines =
+                  formatBreakdown(
+                    item.breakdown
+                  );
 
-              return (
-                <div
-                  key={item.id}
-                  style={{
-                    borderTop:
-                      "1px solid #eee",
-                    paddingTop:
-                      "12px",
-                    marginTop:
-                      "12px",
-                  }}
-                >
-                  <p
-                    style={{
-                      margin:
-                        "0 0 6px",
-                      fontSize:
-                        "0.85rem",
-                      color: "#666",
-                    }}
+                return (
+                  <div
+                    key={item.id}
+                    className="sd-admin-history-entry"
                   >
-                    User:{" "}
-                    {memberNames[
-                      item.userId
-                    ] || item.userId}
-                  </p>
+                    <p className="sd-text sd-text--sm sd-text--muted">
+                      User:{" "}
+                      {memberNames[
+                        item.userId
+                      ] || item.userId}
+                    </p>
 
-                  <p
-                    style={{
-                      margin:
-                        "0 0 6px",
-                      fontWeight:
-                        "bold",
-                    }}
-                  >
-                    {formatMatchup(
-                      item
+                    <p className="sd-text sd-text--sm">
+                      <strong>
+                        {formatMatchup(
+                          item
+                        )}
+                      </strong>
+                    </p>
+
+                    <p className="sd-text sd-text--sm">
+                      +{item.points} Points
+                    </p>
+
+                    {breakdownLines.length >
+                      0 && (
+                      <ul className="sd-admin-history-entry__breakdown">
+                        {breakdownLines.map(
+                          (line) => (
+                            <li
+                              key={
+                                line
+                              }
+                            >
+                              {line}
+                            </li>
+                          )
+                        )}
+                      </ul>
                     )}
-                  </p>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        )}
+      </div>
 
-                  <p
-                    style={{
-                      margin:
-                        "0 0 6px",
-                    }}
-                  >
-                    +
-                    {item.points}{" "}
-                    Points
-                  </p>
-
-                  {breakdownLines.length >
-                    0 && (
-                    <ul
-                      style={{
-                        margin: 0,
-                        paddingLeft:
-                          "20px",
-                        color: "#444",
-                      }}
-                    >
-                      {breakdownLines.map(
-                        (line) => (
-                          <li
-                            key={
-                              line
-                            }
-                          >
-                            {line}
-                          </li>
-                        )
-                      )}
-                    </ul>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )
-      )}
+      <div className="sd-admin-league-hub__footer">
+        <Link to={`/admin/league/${leagueId}`}>
+          ← Back to Admin League Hub
+        </Link>
+      </div>
     </div>
   );
 }

@@ -1,0 +1,101 @@
+:root {
+  /* Saturday Dynasty Brand */
+  --sd-navy: #071a3d;
+  --sd-dark-navy: #08111f;
+  --sd-gold: #d4a017;
+  --sd-gold-bright: #f5c542;
+  --sd-white: #ffffff;
+
+  /* Surfaces — dark mode only */
+  --sd-bg-gradient: linear-gradient(
+    180deg,
+    #08111f 0%,
+    #071a3d 100%
+  );
+  --sd-bg-card: rgba(255, 255, 255, 0.05);
+  --sd-bg-card-hover: rgba(255, 255, 255, 0.08);
+  --sd-bg-muted: rgba(255, 255, 255, 0.03);
+  --sd-bg-nav: rgba(8, 17, 31, 0.85);
+  --sd-bg-elevated: rgba(7, 26, 61, 0.6);
+  --sd-bg-hero: linear-gradient(
+    135deg,
+    rgba(8, 17, 31, 0.95) 0%,
+    rgba(7, 26, 61, 0.85) 50%,
+    rgba(212, 160, 23, 0.12) 100%
+  );
+
+  /* Text */
+  --sd-text: rgba(255, 255, 255, 0.82);
+  --sd-text-heading: #ffffff;
+  --sd-text-muted: rgba(255, 255, 255, 0.5);
+  --sd-text-inverse: #08111f;
+  --sd-text-on-nav: rgba(255, 255, 255, 0.88);
+
+  /* Borders & effects */
+  --sd-border: rgba(255, 255, 255, 0.08);
+  --sd-border-subtle: rgba(255, 255, 255, 0.05);
+  --sd-border-gold: rgba(245, 197, 66, 0.45);
+  --sd-glass-blur: blur(12px);
+  --sd-shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.25);
+  --sd-shadow-md: 0 8px 32px rgba(0, 0, 0, 0.35);
+  --sd-shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.45);
+  --sd-glow-gold: 0 0 24px rgba(245, 197, 66, 0.35);
+  --sd-glow-gold-strong: 0 0 36px rgba(245, 197, 66, 0.55);
+
+  /* Radius */
+  --sd-radius-sm: 8px;
+  --sd-radius-md: 14px;
+  --sd-radius-lg: 24px;
+  --sd-radius-full: 9999px;
+
+  /* Spacing */
+  --sd-space-xs: 4px;
+  --sd-space-sm: 8px;
+  --sd-space-md: 16px;
+  --sd-space-lg: 24px;
+  --sd-space-xl: 32px;
+  --sd-space-2xl: 48px;
+
+  /* Typography */
+  --sd-font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --sd-font-mono: ui-monospace, Consolas, monospace;
+  --sd-text-xs: 0.75rem;
+  --sd-text-sm: 0.875rem;
+  --sd-text-base: 1rem;
+  --sd-text-lg: 1.125rem;
+  --sd-text-xl: 1.25rem;
+  --sd-text-2xl: 1.5rem;
+  --sd-text-3xl: 2rem;
+  --sd-text-4xl: 2.5rem;
+  --sd-letter-tight: -0.03em;
+
+  /* Layout */
+  --sd-max-width: 1200px;
+  --sd-nav-height: 84px;
+  --sd-bottom-nav-height: 60px;
+  --sd-mobile-header-height: 90px;
+  --sd-mobile-header-body: 64px;
+  --sd-mobile-header-pad: 16px;
+  --sd-mobile-header-gap: var(--sd-space-lg);
+  --sd-mobile-content-offset: calc(
+    env(safe-area-inset-top, 0px)
+    + var(--sd-mobile-header-height)
+  );
+  --sd-touch-min: 48px;
+
+  /* Status */
+  --sd-green: #22c55e;
+  --sd-red: #ef4444;
+  --sd-warning-bg: rgba(245, 197, 66, 0.12);
+  --sd-warning-border: rgba(245, 197, 66, 0.4);
+  --sd-warning-text: #f5c542;
+  --sd-success-bg: rgba(34, 197, 94, 0.12);
+  --sd-success-border: rgba(34, 197, 94, 0.35);
+  --sd-error-bg: rgba(239, 68, 68, 0.12);
+  --sd-error-border: rgba(239, 68, 68, 0.35);
+  --sd-info-bg: rgba(7, 26, 61, 0.6);
+  --sd-info-border: rgba(255, 255, 255, 0.12);
+  --sd-move-up: #22c55e;
+  --sd-move-down: #ef4444;
+  --sd-move-new: #f5c542;
+}

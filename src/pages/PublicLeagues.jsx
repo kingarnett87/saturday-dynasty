@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { motion } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 
 import {
@@ -14,10 +15,20 @@ import {
 
 import { auth, db } from "../firebase";
 import PageNav from "../components/PageNav";
+import AppShell from "../components/layout/AppShell";
+import Logo from "../components/common/Logo";
+import AppLoading from "../components/common/AppLoading";
+import { Button, Badge } from "../components/ui";
+import OfficialLeagueBadge from "../components/OfficialLeagueBadge";
+import OfficialLeagueLabel from "../components/OfficialLeagueLabel";
+import { isOfficialLeague } from "../utils/officialLeague";
 import {
   addLeagueActivity,
   getUsernameForUser,
 } from "../utils/leagueActivity";
+import {
+  isLeagueActive,
+} from "../utils/leagueNameUniqueness";
 
 export default function PublicLeagues() {
   const navigate = useNavigate();
@@ -61,6 +72,9 @@ export default function PublicLeagues() {
             }))
             .filter(
               (league) =>
+                isLeagueActive(
+                  league
+                ) &&
                 league.isPublic ===
                 true
             );
@@ -140,6 +154,11 @@ export default function PublicLeagues() {
         {
           email:
             auth.currentUser.email,
+          username:
+            await getUsernameForUser(
+              auth.currentUser.uid,
+              "Player"
+            ),
           totalPoints: 0,
         },
         { merge: true }
@@ -148,7 +167,7 @@ export default function PublicLeagues() {
       const username =
         await getUsernameForUser(
           auth.currentUser.uid,
-          auth.currentUser.email
+          "Player"
         );
 
       await addLeagueActivity(
@@ -174,99 +193,104 @@ export default function PublicLeagues() {
   };
 
   return (
-    <div
-      style={{
-        maxWidth: "900px",
-        margin: "50px auto",
-        textAlign: "center",
-      }}
-    >
+    <AppShell>
       <PageNav />
 
-      <h1>
-        🌐 Public Leagues
-      </h1>
-
-      <p>
-        Browse and join public
-        leagues.
-      </p>
+      <motion.div
+        className="sd-page-brand"
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+      >
+        <Logo
+          size="page"
+          glow
+        />
+        <div>
+          <span className="sd-gameday-strip">
+            Open Leagues
+          </span>
+          <h1 className="sd-page-brand__title">
+            Public Leagues
+          </h1>
+          <p className="sd-page-brand__subtitle">
+            Browse and join public leagues.
+          </p>
+        </div>
+      </motion.div>
 
       {loading && (
-        <p>
-          Loading public
-          leagues...
-        </p>
+        <AppLoading message="Loading public leagues..." />
       )}
 
       {!loading &&
         leagues.length === 0 && (
-          <p>
-            No public leagues
-            available.
+          <p className="sd-text sd-text--muted">
+            No public leagues available.
           </p>
         )}
 
-      {leagues.map((league) => (
-        <div
-          key={league.id}
-          style={{
-            border:
-              "1px solid #ccc",
-            borderRadius:
-              "12px",
-            padding: "20px",
-            margin:
-              "20px auto",
-            maxWidth:
-              "600px",
-            textAlign:
-              "left",
-          }}
-        >
-          <h2>
-            {league.leagueName}
-          </h2>
-
-          <p>
-            <strong>
-              Owner:
-            </strong>{" "}
-            {league.owner}
-          </p>
-
-          <p>
-            <strong>
-              Member Count:
-            </strong>{" "}
-            {league.members
-              ?.length || 0}
-            /
-            {league.memberLimit ===
-            999999
-              ? "Unlimited"
-              : league.memberLimit}
-          </p>
-
-          <button
-            onClick={() =>
-              joinLeague(league)
-            }
-            style={{
-              padding:
-                "12px 24px",
-              cursor:
-                "pointer",
-            }}
+      <div className="sd-stack">
+        {leagues.map((league, index) => (
+          <motion.div
+            key={league.id}
+            className="sd-league-tile"
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: index * 0.06 }}
+            whileHover={{ y: -4 }}
           >
-            Join
-          </button>
+            <div className="sd-league-tile__header">
+              <h2 className="sd-league-tile__title">
+                <span>{league.leagueName}</span>
+                {isOfficialLeague(league) && (
+                  <>
+                    {" "}
+                    <OfficialLeagueBadge />
+                  </>
+                )}
+              </h2>
+              <Badge variant="navy">
+                {league.members?.length || 0}
+                /
+                {league.memberLimit === 999999
+                  ? "∞"
+                  : league.memberLimit}
+              </Badge>
+            </div>
+
+            <p className="sd-league-tile__meta">
+              {isOfficialLeague(league) ? (
+                <OfficialLeagueLabel />
+              ) : (
+                <>
+                  <strong>Owner:</strong>{" "}
+                  {league.ownerUsername ||
+                    "League Owner"}
+                </>
+              )}
+            </p>
+
+            <Button
+              variant="gold"
+              onClick={() =>
+                joinLeague(league)
+              }
+              style={{ marginTop: "var(--sd-space-md)" }}
+            >
+              Join League
+            </Button>
+          </motion.div>
+        ))}
+      </div>
+
+      {message && (
+        <div
+          className="sd-alert sd-alert--info"
+          style={{ marginTop: "var(--sd-space-lg)" }}
+        >
+          {message}
         </div>
-      ))}
-
-      <br />
-
-      <h3>{message}</h3>
-    </div>
+      )}
+    </AppShell>
   );
 }

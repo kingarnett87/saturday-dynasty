@@ -1,5 +1,4 @@
-const ADMIN_EMAIL =
-  "kingarnett87@gmail.com";
+import { isAdminUser } from "./admin";
 
 export function canViewTiebreaker(
   memberId,
@@ -9,10 +8,7 @@ export function canViewTiebreaker(
     return false;
   }
 
-  if (
-    currentUser.email ===
-    ADMIN_EMAIL
-  ) {
+  if (isAdminUser(currentUser)) {
     return true;
   }
 

@@ -7,6 +7,7 @@ import {
 import { auth } from "../firebase";
 
 import { useNavigate } from "react-router-dom";
+import Logo from "../components/common/Logo";
 
 export default function ForgotPassword() {
   const navigate = useNavigate();
@@ -62,92 +63,77 @@ export default function ForgotPassword() {
     };
 
   return (
-    <div
-      style={{
-        maxWidth: "600px",
-        margin: "50px auto",
-        textAlign: "center",
-      }}
-    >
+    <div className="sd-auth-page">
       <button
+        type="button"
+        className="sd-auth-back"
         onClick={() =>
           navigate("/login")
         }
-        style={{
-          padding: "10px 20px",
-          marginBottom: "20px",
-          cursor: "pointer",
-        }}
       >
         ← Back To Login
       </button>
 
-      <h1>
-        🔐 Reset Password
-      </h1>
-
-      <p>
-        Enter the email address
-        associated with your
-        Saturday Dynasty account.
-      </p>
-
-      {message && (
-        <p
-          style={{
-            color: "green",
-            fontWeight: "bold",
-          }}
-        >
-          {message}
-        </p>
-      )}
-
-      {error && (
-        <p
-          style={{
-            color: "red",
-            fontWeight: "bold",
-          }}
-        >
-          {error}
-        </p>
-      )}
-
-      <form
-        onSubmit={
-          handleReset
-        }
-      >
-        <input
-          type="email"
-          placeholder="Email Address"
-          value={email}
-          onChange={(e) =>
-            setEmail(
-              e.target.value
-            )
-          }
-          style={{
-            width: "300px",
-            padding: "10px",
-          }}
-          required
+      <div className="sd-auth-page__brand">
+        <Logo
+          size="auth"
+          glow
+          showName
+          showTagline
         />
+      </div>
 
-        <br />
-        <br />
+      <div className="sd-auth-card">
+        <h2>
+          Reset Password
+        </h2>
 
-        <button
-          type="submit"
-          style={{
-            padding: "10px 25px",
-            cursor: "pointer",
-          }}
+        <p className="sd-text sd-text--muted">
+          Enter the email address
+          associated with your
+          Saturday Dynasty account.
+        </p>
+
+        {message && (
+          <p
+            className="sd-alert sd-alert--success"
+            style={{ marginBottom: "var(--sd-space-md)" }}
+          >
+            {message}
+          </p>
+        )}
+
+        {error && (
+          <p
+            className="sd-alert sd-alert--error"
+            style={{ marginBottom: "var(--sd-space-md)" }}
+          >
+            {error}
+          </p>
+        )}
+
+        <form
+          onSubmit={
+            handleReset
+          }
         >
-          Send Reset Email
-        </button>
-      </form>
+          <input
+            type="email"
+            placeholder="Email Address"
+            value={email}
+            onChange={(e) =>
+              setEmail(
+                e.target.value
+              )
+            }
+            required
+          />
+
+          <button type="submit">
+            Send Reset Email
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

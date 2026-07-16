@@ -19,7 +19,79 @@ service cloud.firestore {
     // Production: use request.auth.token.admin == true
     function isAdmin() {
       return isSignedIn()
-        && authEmail() == 'kingarnett87@gmail.com';
+        && (
+          authEmail().lower() == 'kingarnett87@gmail.com'
+          || (
+            userExists()
+            && userData().get('role', '') == 'admin'
+          )
+        );
+    }
+
+    function systemSettingsPath() {
+      return /databases/$(database)/documents/settings/system;
+    }
+
+    function isBetaMode() {
+      return exists(systemSettingsPath())
+        && get(systemSettingsPath()).data.get('mode', 'beta') == 'beta';
+    }
+
+    function hasOfficialLeagueAccess() {
+      return isAdmin()
+        || isBetaMode()
+        || (
+          userExists()
+          && (
+            userData().get('hasCompletedOfficialPicks', false) == true
+            || userData().get('officialLeagueCompleted', false) == true
+            || userData().get('officialLeaguePicksConfirmed', false) == true
+          )
+        );
+    }
+
+    function flagshipSettingsPath() {
+      return /databases/$(database)/documents/settings/flagship;
+    }
+
+    function flagshipLeagueConfigured() {
+      return exists(flagshipSettingsPath());
+    }
+
+    function flagshipLeagueId() {
+      return get(flagshipSettingsPath()).data.leagueId;
+    }
+
+    function isFlagshipLeague(leagueId) {
+      return (
+        flagshipLeagueConfigured()
+        && leagueId == flagshipLeagueId()
+      ) || (
+        leagueExists(leagueId)
+        && (
+          leagueData(leagueId).get('officialLeague', false) == true
+          || leagueData(leagueId).get('requiredLeague', false) == true
+          || leagueData(leagueId).get('isFlagshipLeague', false) == true
+          || leagueData(leagueId).get('autoJoin', false) == true
+        )
+      );
+    }
+
+    function canOnboardFlagshipMember(leagueId, memberId) {
+      return isSignedIn()
+        && !hasOfficialLeagueAccess()
+        && isFlagshipLeague(leagueId)
+        && request.auth.uid == memberId;
+    }
+
+    function canWriteOwnFlagshipMember(
+      leagueId,
+      memberId
+    ) {
+      return isSignedIn()
+        && request.auth.uid == memberId
+        && isFlagshipLeague(leagueId)
+        && request.resource.data.email == authEmail();
     }
 
     function userPath() {
@@ -58,15 +130,52 @@ service cloud.firestore {
     }
 
     function isLeagueMember(leagueId) {
+      let data = leagueData(leagueId);
+
       return isSignedIn()
         && leagueExists(leagueId)
-        && authEmail() in leagueData(leagueId).members;
+        && (
+          authEmail() in data.get('members', [])
+          || authEmail() == data.get('owner', '')
+          || request.auth.uid == data.get('ownerId', '')
+        );
     }
 
     function isLeagueOwner(leagueId) {
       return isSignedIn()
         && leagueExists(leagueId)
         && authEmail() == leagueData(leagueId).owner;
+    }
+
+    function subscriptionFieldsUnchanged() {
+      return request.resource.data.get('subscriptionTier', 'free')
+          == resource.data.get('subscriptionTier', 'free')
+        && request.resource.data.get('subscriptionStatus', 'free')
+          == resource.data.get('subscriptionStatus', 'free')
+        && request.resource.data.get('leagueLimit', 0)
+          == resource.data.get('leagueLimit', 0)
+        && request.resource.data.get('memberLimit', 0)
+          == resource.data.get('memberLimit', 0)
+        && request.resource.data.get('subscriptionEndDate', null)
+          == resource.data.get('subscriptionEndDate', null)
+        && request.resource.data.get('subscriptionStartDate', null)
+          == resource.data.get('subscriptionStartDate', null)
+        && request.resource.data.get('subscriptionEnd', null)
+          == resource.data.get('subscriptionEnd', null)
+        && request.resource.data.get('subscriptionStart', null)
+          == resource.data.get('subscriptionStart', null)
+        && request.resource.data.get('squareCustomerId', '')
+          == resource.data.get('squareCustomerId', '')
+        && request.resource.data.get('squareSubscriptionId', '')
+          == resource.data.get('squareSubscriptionId', '')
+        && request.resource.data.get('ownerPlan', 'None')
+          == resource.data.get('ownerPlan', 'None')
+        && request.resource.data.get('ownerStatus', 'None')
+          == resource.data.get('ownerStatus', 'None')
+        && request.resource.data.get('isLeagueOwner', false)
+          == resource.data.get('isLeagueOwner', false)
+        && request.resource.data.get('foundingOwner', false)
+          == resource.data.get('foundingOwner', false);
     }
 
     // =========================
@@ -86,19 +195,67 @@ service cloud.firestore {
         && request.resource.data.email == authEmail()
         && request.resource.data.isLeagueOwner == false
         && request.resource.data.ownerStatus == 'None'
-        && request.resource.data.ownerPlan == 'None';
+        && request.resource.data.ownerPlan == 'None'
+        && request.resource.data.subscriptionTier == 'free'
+        && request.resource.data.subscriptionStatus in ['beta', 'free']
+        && request.resource.data.leagueLimit is number
+        && request.resource.data.memberLimit is number
+        && request.resource.data.foundingOwner == false;
 
       allow update: if isSignedIn() && (
         isAdmin()
         || (
           request.auth.uid == userId
+          && subscriptionFieldsUnchanged()
           && request.resource.data.diff(resource.data)
               .affectedKeys()
-              .hasOnly(['username', 'city', 'state'])
+              .hasOnly([
+                'city',
+                'state',
+                'usernameChangeNotification',
+              ])
+        )
+        || (
+          request.auth.uid == userId
+          && subscriptionFieldsUnchanged()
+          && request.resource.data.publicLaunchBannerDismissed == true
+          && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly([
+                'publicLaunchBannerDismissed',
+                'publicLaunchBannerDismissedAt',
+              ])
+        )
+        || (
+          request.auth.uid == userId
+          && subscriptionFieldsUnchanged()
+          && request.resource.data.hasCompletedOfficialPicks == true
+          && request.resource.data.officialLeagueCompleted == true
+          && request.resource.data.officialLeaguePicksConfirmed == true
+          && request.resource.data.officialLeagueJoined == true
+          && request.resource.data.championshipPrizesAcknowledged == true
+          && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly([
+                'hasCompletedOfficialPicks',
+                'officialLeagueCompleted',
+                'officialPicksCompletedAt',
+                'officialLeaguePicksConfirmed',
+                'officialLeagueJoined',
+                'officialLeaguePickDate',
+                'officialLeagueCompletedAt',
+                'officialLeagueId',
+                'championshipPrizesAcknowledged',
+                'championshipPrizesAcknowledgedAt',
+              ])
+          && (
+            !resource.data.get('officialLeaguePicksConfirmed', false)
+            || resource.data.get('championshipPrizesAcknowledged', false) != true
+          )
         )
       );
 
-      allow delete: if false;
+      allow delete: if isAdmin();
     }
 
     // =========================
@@ -109,13 +266,15 @@ service cloud.firestore {
       allow read: if isSignedIn();
 
       allow create: if canCreateLeague()
+        && hasOfficialLeagueAccess()
         && request.resource.data.owner == authEmail()
         && authEmail() in request.resource.data.members;
 
       allow update: if isSignedIn() && (
         isAdmin()
         || (
-          isLeagueOwner(leagueId)
+          hasOfficialLeagueAccess()
+          && isLeagueOwner(leagueId)
           && request.resource.data.diff(resource.data)
               .affectedKeys()
               .hasOnly(['leagueName'])
@@ -136,7 +295,11 @@ service cloud.firestore {
           && authEmail() in nextMembers
           && !(authEmail() in prevMembers)
           && nextMembers.size() == prevMembers.size() + 1
-          && nextMembers.hasAll(prevMembers);
+          && nextMembers.hasAll(prevMembers)
+          && (
+            hasOfficialLeagueAccess()
+            || isFlagshipLeague(leagueId)
+          );
       }
 
       // =========================
@@ -144,16 +307,31 @@ service cloud.firestore {
       // =========================
 
       match /members/{memberId} {
-        // Admin score processing, member sync repair, league deletion
+        allow read, delete: if isAdmin();
+
         allow read: if isSignedIn()
-          && (isLeagueMember(leagueId) || isAdmin());
+          && isLeagueMember(leagueId);
 
         allow create: if isSignedIn() && (
           isAdmin()
           || (
-            request.auth.uid == memberId
+            hasOfficialLeagueAccess()
+            && request.auth.uid == memberId
             && isLeagueMember(leagueId)
             && request.resource.data.email == authEmail()
+            && request.resource.data.get('totalPoints', 0) == 0
+          )
+          || (
+            canOnboardFlagshipMember(leagueId, memberId)
+            && isLeagueMember(leagueId)
+            && request.resource.data.email == authEmail()
+            && request.resource.data.get('totalPoints', 0) == 0
+          )
+          || (
+            canWriteOwnFlagshipMember(
+              leagueId,
+              memberId
+            )
             && request.resource.data.get('totalPoints', 0) == 0
           )
         );
@@ -161,15 +339,27 @@ service cloud.firestore {
         allow update: if isSignedIn() && (
           isAdmin()
           || (
-            request.auth.uid == memberId
+            hasOfficialLeagueAccess()
+            && request.auth.uid == memberId
             && isLeagueMember(leagueId)
             && request.resource.data.get('totalPoints', 0)
                == resource.data.get('totalPoints', 0)
           )
+          || (
+            canOnboardFlagshipMember(leagueId, memberId)
+            && isLeagueMember(leagueId)
+            && request.resource.data.get('totalPoints', 0)
+               == resource.data.get('totalPoints', 0)
+          )
+          || (
+            canWriteOwnFlagshipMember(
+              leagueId,
+              memberId
+            )
+            && request.resource.data.get('totalPoints', 0)
+               == resource.data.get('totalPoints', 0)
+          )
         );
-
-        // League deletion workflow
-        allow delete: if isAdmin();
       }
 
       // =========================
@@ -177,17 +367,17 @@ service cloud.firestore {
       // =========================
 
       match /announcements/{announcementId} {
+        allow read, delete: if isAdmin();
+
         allow read: if isSignedIn()
-          && (isLeagueMember(leagueId) || isAdmin());
+          && isLeagueMember(leagueId);
 
         allow create: if isSignedIn()
+          && hasOfficialLeagueAccess()
           && isLeagueOwner(leagueId)
           && request.resource.data.createdBy == authEmail();
 
         allow update: if false;
-
-        // League deletion workflow
-        allow delete: if isAdmin();
       }
 
       // =========================
@@ -195,19 +385,35 @@ service cloud.firestore {
       // =========================
 
       match /activity/{activityId} {
+        allow read, delete: if isAdmin();
+
         allow read: if isSignedIn()
-          && (isLeagueMember(leagueId) || isAdmin());
+          && isLeagueMember(leagueId);
 
         allow create: if isSignedIn() && (
           isAdmin()
-          || isLeagueMember(leagueId)
-          || isLeagueOwner(leagueId)
+          || (
+            hasOfficialLeagueAccess()
+            && (
+              isLeagueMember(leagueId)
+              || isLeagueOwner(leagueId)
+            )
+          )
+          || (
+            canOnboardFlagshipMember(
+              leagueId,
+              request.auth.uid
+            )
+            && isLeagueMember(leagueId)
+          )
+          || (
+            isSignedIn()
+            && isFlagshipLeague(leagueId)
+            && !hasOfficialLeagueAccess()
+          )
         );
 
         allow update: if false;
-
-        // League deletion workflow
-        allow delete: if isAdmin();
       }
 
       // =========================
@@ -215,10 +421,10 @@ service cloud.firestore {
       // =========================
 
       match /weeklyMVPs/{weekId} {
-        allow read: if isSignedIn()
-          && (isLeagueMember(leagueId) || isAdmin());
+        allow read, create, update, delete: if isAdmin();
 
-        allow create, update, delete: if isAdmin();
+        allow read: if isSignedIn()
+          && isLeagueMember(leagueId);
       }
 
       // =========================
@@ -226,10 +432,27 @@ service cloud.firestore {
       // =========================
 
       match /records/{recordId} {
-        allow read: if isSignedIn()
-          && (isLeagueMember(leagueId) || isAdmin());
+        allow read, create, update, delete: if isAdmin();
 
-        allow create, update, delete: if isAdmin();
+        allow read: if isSignedIn()
+          && isLeagueMember(leagueId);
+      }
+
+      // =========================
+      // leagues/{leagueId}/reports
+      // =========================
+
+      match /reports/{reportId} {
+        allow read, update, delete: if isAdmin();
+
+        allow create: if isSignedIn()
+          && hasOfficialLeagueAccess()
+          && isLeagueMember(leagueId);
+      }
+
+      // Legacy/alternate weeklyScores subcollection path
+      match /weeklyScores/{scoreId} {
+        allow read, delete: if isAdmin();
       }
     }
 
@@ -247,11 +470,10 @@ service cloud.firestore {
     // =========================
 
     match /weeklyScores/{scoreId} {
-      allow read: if isSignedIn()
-        && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow read, create, update, delete: if isAdmin();
 
-      // WeeklyScores generation + league deletion cleanup
-      allow create, update, delete: if isAdmin();
+      allow read: if isSignedIn()
+        && resource.data.userId == request.auth.uid;
     }
 
     // =========================
@@ -262,20 +484,10 @@ service cloud.firestore {
       allow read: if isSignedIn() && (
         isAdmin()
         || resource.data.email == authEmail()
+        || resource.data.userId == request.auth.uid
       );
 
-      allow create: if isSignedIn()
-        && request.resource.data.userId == request.auth.uid
-        && request.resource.data.email == authEmail()
-        && request.resource.data.status == 'Pending'
-        && request.resource.data.applicationType in [
-          'Basic', 'Premium', 'Pro', 'Elite'
-        ];
-
-      // Owner approval workflow (approve / reject)
-      allow update: if isAdmin();
-
-      allow delete: if false;
+      allow create, update, delete: if false;
     }
 
     // =========================
@@ -313,6 +525,7 @@ service cloud.firestore {
       );
 
       allow create: if isSignedIn()
+        && hasOfficialLeagueAccess()
         && request.resource.data.ownerEmail == authEmail()
         && request.resource.data.status == 'Pending';
 
@@ -338,6 +551,7 @@ service cloud.firestore {
 
     match /feedback/{feedbackId} {
       allow create: if isSignedIn()
+        && hasOfficialLeagueAccess()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.email == authEmail()
         && request.resource.data.category in [
@@ -351,6 +565,54 @@ service cloud.firestore {
         && request.resource.data.get('reviewed', false) == false;
 
       allow read, update, delete: if isAdmin();
+    }
+
+    // =========================
+    // usernameChangeRequests
+    // =========================
+
+    match /usernameChangeRequests/{requestId} {
+      allow list: if isAdmin();
+
+      allow list: if isSignedIn()
+        && resource.data.userId == request.auth.uid;
+
+      allow get: if isSignedIn()
+        && (
+          isAdmin()
+          || resource.data.userId == request.auth.uid
+        );
+
+      allow create, update, delete: if false;
+    }
+
+    match /squareWebhookEvents/{eventId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // =========================
+    // subscriptionAnalytics
+    // =========================
+
+    match /subscriptionAnalytics/{eventId} {
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.event is string
+        && request.resource.data.subscriptionTier is string
+        && request.resource.data.timestamp is timestamp;
+
+      allow read: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // =========================
+    // moderationLogs
+    // =========================
+
+    match /moderationLogs/{logId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
     }
   }
 }
