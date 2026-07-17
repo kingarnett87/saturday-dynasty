@@ -60,6 +60,66 @@ function logContainerState(
   );
 }
 
+async function waitForVisibleContainer(
+  containerElement,
+  {
+    maxAttempts = 60,
+  } = {}
+) {
+  for (
+    let attempt = 0;
+    attempt < maxAttempts;
+    attempt += 1
+  ) {
+    if (
+      containerElement?.isConnected &&
+      containerElement.offsetWidth > 0 &&
+      containerElement.offsetHeight > 0
+    ) {
+      return containerElement;
+    }
+
+    await new Promise((resolve) => {
+      requestAnimationFrame(resolve);
+    });
+  }
+
+  return containerElement;
+}
+
+async function attachCardWithTimeout(
+  card,
+  containerElement,
+  timeoutMs = 20000
+) {
+  let timeoutId;
+
+  const timeoutPromise =
+    new Promise((_, reject) => {
+      timeoutId = window.setTimeout(
+        () => {
+          reject(
+            new Error(
+              "Square card.attach() timed out. Refresh the page and try again."
+            )
+          );
+        },
+        timeoutMs
+      );
+    });
+
+  try {
+    await Promise.race([
+      card.attach(
+        containerElement
+      ),
+      timeoutPromise,
+    ]);
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
 export async function initializeSquareCard({
   applicationId,
   locationId,
@@ -174,13 +234,23 @@ export async function initializeSquareCard({
     "Step 4a: card container before attach"
   );
 
+  await waitForVisibleContainer(
+    containerElement
+  );
+
+  logContainerState(
+    containerElement,
+    "Step 4a-b: card container after layout wait"
+  );
+
   console.log(
     LOG_PREFIX,
     "Step 4b: card.attach() starting..."
   );
 
   try {
-    await card.attach(
+    await attachCardWithTimeout(
+      card,
       containerElement
     );
   } catch (error) {

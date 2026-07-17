@@ -28,6 +28,9 @@ const {
   submitPaidOwnerApplicationCore,
   approveOwnerApplicationCore,
   rejectOwnerApplicationCore,
+  submitPaidOwnerUpgradeCore,
+  approveOwnerUpgradeCore,
+  rejectOwnerUpgradeCore,
   requireAdminEmail,
 } = require("./ownerApplicationBilling");
 
@@ -1915,6 +1918,70 @@ exports.rejectOwnerApplication = onCall(
       return rejectOwnerApplicationCore(
         firestore,
         request.data?.applicationId,
+        request.auth.token.email ||
+          ADMIN_EMAIL
+      );
+    }
+  )
+);
+
+exports.submitPaidOwnerUpgrade = onCall(
+  {
+    secrets: [
+      squareAccessToken,
+      squareLocationId,
+    ],
+  },
+  withSquareSecrets(
+    async (request) => {
+      const userId =
+        requireSignedIn(request);
+
+      return submitPaidOwnerUpgradeCore(
+        firestore,
+        userId,
+        {
+          sourceId:
+            request.data?.sourceId,
+          requestedPlan:
+            request.data
+              ?.requestedPlan,
+        }
+      );
+    }
+  )
+);
+
+exports.approveOwnerUpgrade = onCall(
+  {
+    secrets: [resendApiKey],
+  },
+  async (request) => {
+    requireAdminEmail(request);
+
+    return approveOwnerUpgradeCore(
+      firestore,
+      request.data?.requestId,
+      request.auth.token.email ||
+        ADMIN_EMAIL
+    );
+  }
+);
+
+exports.rejectOwnerUpgrade = onCall(
+  {
+    secrets: [
+      squareAccessToken,
+      squareLocationId,
+    ],
+  },
+  withSquareSecrets(
+    async (request) => {
+      requireAdminEmail(request);
+
+      return rejectOwnerUpgradeCore(
+        firestore,
+        request.data?.requestId,
         request.auth.token.email ||
           ADMIN_EMAIL
       );

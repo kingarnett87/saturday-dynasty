@@ -579,9 +579,367 @@ async function rejectOwnerApplicationCore(
   };
 }
 
+const PLAN_RANK = {
+  None: 0,
+  Free: 0,
+  Basic: 1,
+  Premium: 2,
+  Pro: 3,
+  Elite: 4,
+};
+
+function canUpgradeToPlan(
+  currentPlan,
+  requestedPlan
+) {
+  const current =
+    resolveOwnerPlan(currentPlan);
+  const requested =
+    resolveOwnerPlan(requestedPlan);
+
+  return (
+    (PLAN_RANK[requested] ?? 0) >
+    (PLAN_RANK[current] ?? 0)
+  );
+}
+
+async function submitPaidOwnerUpgradeCore(
+  firestore,
+  userId,
+  { sourceId, requestedPlan }
+) {
+  const normalizedPlan =
+    resolveOwnerPlan(
+      requestedPlan
+    );
+
+  if (
+    ![
+      "Basic",
+      "Premium",
+      "Pro",
+      "Elite",
+    ].includes(normalizedPlan)
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "A valid owner plan is required."
+    );
+  }
+
+  const userRef = firestore
+    .collection("users")
+    .doc(userId);
+  const userSnap = await userRef.get();
+
+  if (!userSnap.exists) {
+    throw new HttpsError(
+      "not-found",
+      "User profile not found."
+    );
+  }
+
+  const userData = userSnap.data() || {};
+  const currentPlan =
+    userData.ownerPlan || "None";
+
+  if (
+    userData.ownerStatus !==
+      "Approved" ||
+    userData.isLeagueOwner !== true
+  ) {
+    throw new HttpsError(
+      "failed-precondition",
+      "You must be an approved league owner to request a plan upgrade."
+    );
+  }
+
+  if (
+    !canUpgradeToPlan(
+      currentPlan,
+      normalizedPlan
+    )
+  ) {
+    throw new HttpsError(
+      "failed-precondition",
+      "Owner plans may only move upward."
+    );
+  }
+
+  const amountDueCents =
+    getAmountDueCents(
+      currentPlan,
+      normalizedPlan
+    );
+  const betaMode =
+    await isSystemBetaMode(
+      firestore
+    );
+
+  if (
+    amountDueCents > 0 &&
+    !sourceId &&
+    !betaMode
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Payment is required before submitting a plan upgrade."
+    );
+  }
+
+  const existingPending =
+    await firestore
+      .collection(
+        "ownerUpgradeRequests"
+      )
+      .where("uid", "==", userId)
+      .where("status", "==", "Pending")
+      .where(
+        "paymentStatus",
+        "==",
+        "paid"
+      )
+      .limit(1)
+      .get();
+
+  if (!existingPending.empty) {
+    throw new HttpsError(
+      "already-exists",
+      "You already have a pending upgrade request."
+    );
+  }
+
+  let squarePaymentId = "";
+  let squareCustomerId =
+    userData.squareCustomerId || "";
+
+  if (
+    amountDueCents > 0 &&
+    !betaMode
+  ) {
+    const paymentResult =
+      await chargeApplicationPayment({
+        userId,
+        userData,
+        amountCents: amountDueCents,
+        sourceId,
+      });
+
+    squarePaymentId =
+      paymentResult.squarePaymentId;
+    squareCustomerId =
+      paymentResult.squareCustomerId;
+  }
+
+  const requestRef =
+    await firestore
+      .collection(
+        "ownerUpgradeRequests"
+      )
+      .add({
+        uid: userId,
+        username:
+          userData.username ||
+          userData.email ||
+          "",
+        email:
+          userData.email || "",
+        currentPlan,
+        requestedPlan:
+          normalizedPlan,
+        amountPaid: amountDueCents,
+        amountDue: amountDueCents,
+        squarePaymentId,
+        squareCustomerId,
+        paymentStatus: "paid",
+        status: "Pending",
+        createdAt:
+          FieldValue.serverTimestamp(),
+        reviewedAt: null,
+        refundDate: null,
+      });
+
+  if (squareCustomerId) {
+    await userRef.set(
+      { squareCustomerId },
+      { merge: true }
+    );
+  }
+
+  return {
+    requestId: requestRef.id,
+    amountPaid: amountDueCents,
+    paymentStatus: "paid",
+    status: "Pending",
+  };
+}
+
+async function approveOwnerUpgradeCore(
+  firestore,
+  requestId,
+  reviewerEmail
+) {
+  const requestRef = firestore
+    .collection(
+      "ownerUpgradeRequests"
+    )
+    .doc(requestId);
+  const requestSnap =
+    await requestRef.get();
+
+  if (!requestSnap.exists) {
+    throw new HttpsError(
+      "not-found",
+      "Upgrade request not found."
+    );
+  }
+
+  const request =
+    requestSnap.data() || {};
+
+  if (request.paymentStatus !== "paid") {
+    throw new HttpsError(
+      "failed-precondition",
+      "Only paid upgrade requests can be approved."
+    );
+  }
+
+  if (request.status !== "Pending") {
+    throw new HttpsError(
+      "failed-precondition",
+      "Only pending upgrade requests can be approved."
+    );
+  }
+
+  const tier =
+    getRequestedTier(
+      request.requestedPlan
+    );
+
+  const startDate = new Date();
+  const endDate = new Date(startDate);
+  endDate.setFullYear(
+    endDate.getFullYear() + 1
+  );
+
+  const userPatch =
+    buildSubscriptionUserPatch(
+      tier,
+      {
+        squareCustomerId:
+          request.squareCustomerId ||
+          "",
+        squareSubscriptionId: "",
+        subscriptionStartDate:
+          startDate,
+        subscriptionEndDate:
+          endDate,
+        subscriptionStatus: "active",
+      }
+    );
+
+  await firestore
+    .collection("users")
+    .doc(request.uid)
+    .update(userPatch);
+
+  await requestRef.update({
+    status: "Approved",
+    reviewedAt:
+      FieldValue.serverTimestamp(),
+    reviewedBy: reviewerEmail,
+  });
+
+  await trackSubscriptionEvent(
+    firestore,
+    SUBSCRIPTION_ANALYTICS_EVENTS.SUBSCRIPTION_STARTED,
+    {
+      userId: request.uid,
+      subscriptionTier: tier,
+    }
+  );
+
+  return {
+    requestId,
+    status: "Approved",
+  };
+}
+
+async function rejectOwnerUpgradeCore(
+  firestore,
+  requestId,
+  reviewerEmail
+) {
+  const requestRef = firestore
+    .collection(
+      "ownerUpgradeRequests"
+    )
+    .doc(requestId);
+  const requestSnap =
+    await requestRef.get();
+
+  if (!requestSnap.exists) {
+    throw new HttpsError(
+      "not-found",
+      "Upgrade request not found."
+    );
+  }
+
+  const request =
+    requestSnap.data() || {};
+
+  if (request.paymentStatus !== "paid") {
+    throw new HttpsError(
+      "failed-precondition",
+      "Only paid upgrade requests can be rejected."
+    );
+  }
+
+  if (request.status !== "Pending") {
+    throw new HttpsError(
+      "failed-precondition",
+      "Only pending upgrade requests can be rejected."
+    );
+  }
+
+  const amountPaid =
+    Number(request.amountPaid) ||
+    0;
+
+  if (
+    request.squarePaymentId &&
+    amountPaid > 0
+  ) {
+    await refundApplicationPayment({
+      squarePaymentId:
+        request.squarePaymentId,
+      amountCents: amountPaid,
+    });
+  }
+
+  await requestRef.update({
+    status: "Rejected",
+    paymentStatus: "refunded",
+    reviewedAt:
+      FieldValue.serverTimestamp(),
+    reviewedBy: reviewerEmail,
+    refundDate:
+      FieldValue.serverTimestamp(),
+  });
+
+  return {
+    requestId,
+    status: "Rejected",
+    paymentStatus: "refunded",
+  };
+}
+
 module.exports = {
   requireAdminEmail,
   submitPaidOwnerApplicationCore,
   approveOwnerApplicationCore,
   rejectOwnerApplicationCore,
+  submitPaidOwnerUpgradeCore,
+  approveOwnerUpgradeCore,
+  rejectOwnerUpgradeCore,
 };

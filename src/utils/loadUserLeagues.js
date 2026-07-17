@@ -18,6 +18,10 @@ import {
 import {
   isUserLeagueMember,
 } from "./leagueMembership";
+import {
+  getWeeklyScoreTotalsForLeague,
+  resolveMemberTotalPoints,
+} from "./weeklyScoreTotals";
 
 export async function buildLeagueSummary(
   league,
@@ -75,13 +79,36 @@ export async function buildLeagueSummary(
     );
   }
 
+  let weeklyScoreTotals =
+    new Map();
+
+  try {
+    weeklyScoreTotals =
+      await getWeeklyScoreTotalsForLeague(
+        league.id
+      );
+  } catch (error) {
+    console.warn(
+      "[Leagues] weeklyScores read failed",
+      {
+        leagueId: league.id,
+        code: error?.code,
+        message: error?.message,
+      }
+    );
+  }
+
   const members =
     membersSnapshot.docs.map(
       (memberDoc) => ({
         id: memberDoc.id,
         totalPoints:
-          memberDoc.data()
-            .totalPoints || 0,
+          resolveMemberTotalPoints(
+            memberDoc.data(),
+            weeklyScoreTotals.get(
+              memberDoc.id
+            ) || 0
+          ),
       })
     );
 
@@ -117,7 +144,12 @@ export async function buildLeagueSummary(
     memberCount:
       membersSnapshot.docs.length,
     totalPoints:
-      memberData.totalPoints || 0,
+      resolveMemberTotalPoints(
+        memberData,
+        weeklyScoreTotals.get(
+          currentUser.uid
+        ) || 0
+      ),
     weeklyMvpCount:
       memberData.weeklyMvpCount || 0,
     secTeam:

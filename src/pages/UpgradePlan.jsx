@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 
@@ -26,12 +26,21 @@ import {
 } from "../utils/subscriptionAccess";
 import SandboxPaymentBanner from "../components/subscription/SandboxPaymentBanner";
 import BetaTesterBadge from "../components/common/BetaTesterBadge";
+import SquarePaymentForm from "../components/subscription/SquarePaymentForm";
 import {
   SUBSCRIPTION_MODAL_COPY,
 } from "../data/ownerPlans";
 import {
+  getAmountDueCents,
+  formatAmountDue,
+  getCurrentOwnerPlan,
+} from "../utils/ownerApplicationPricing";
+import {
   requestOwnerPlanUpgrade,
 } from "../utils/ownerUpgrade";
+import {
+  handleSquareTokenizeReady,
+} from "../utils/squarePaymentForm";
 
 function PlanBenefitsTable({
   currentPlan,
@@ -195,6 +204,28 @@ export default function UpgradePlan() {
     useState(false);
   const [selectedPlan, setSelectedPlan] =
     useState("Pro");
+  const [
+    tokenizePayment,
+    setTokenizePayment,
+  ] = useState(null);
+  const [
+    paymentFormError,
+    setPaymentFormError,
+  ] = useState(null);
+
+  const handleTokenizeReady =
+    useCallback(
+      (tokenizeFn) => {
+        if (typeof tokenizeFn === "function") {
+          setPaymentFormError(null);
+        }
+
+        handleSquareTokenizeReady(
+          setTokenizePayment
+        )(tokenizeFn);
+      },
+      []
+    );
 
   useEffect(() => {
     loadUser();
@@ -225,7 +256,9 @@ export default function UpgradePlan() {
           getDefaultSelectedPlan({
             isApprovedOwner,
             ownerPlan:
-              data.ownerPlan,
+              getCurrentOwnerPlan(
+                data
+              ),
           })
         );
       }
@@ -245,12 +278,48 @@ export default function UpgradePlan() {
     setMessage("");
 
     try {
+      const amountDueCents =
+        isApprovedOwner
+          ? getAmountDueCents({
+              currentPlan:
+                getCurrentOwnerPlan(
+                  userData
+                ),
+              requestedPlan:
+                selectedPlan,
+            })
+          : 0;
+
+      const paymentRequired =
+        !isBetaMode &&
+        isSquareCheckoutEnabled() &&
+        amountDueCents > 0;
+
+      let sourceId = null;
+
+      if (paymentRequired) {
+        if (!tokenizePayment) {
+          setMessage(
+            paymentFormError ||
+              "Payment form is still loading. Wait for the secure card form before submitting."
+          );
+          setSubmitting(false);
+          return;
+        }
+
+        sourceId =
+          await tokenizePayment();
+      }
+
       await requestOwnerPlanUpgrade(
-        selectedPlan
+        selectedPlan,
+        sourceId
       );
 
       setMessage(
-        `Upgrade request submitted for ${selectedPlan}. An admin will review it soon.`
+        paymentRequired
+          ? `Upgrade request submitted for ${selectedPlan}. Your upgrade balance of ${formatAmountDue(amountDueCents)} was received and is pending admin approval.`
+          : `Upgrade request submitted for ${selectedPlan}. An admin will review it soon.`
       );
     } catch (error) {
       console.error(error);
@@ -263,6 +332,33 @@ export default function UpgradePlan() {
     setSubmitting(false);
   };
 
+  const isApprovedOwner =
+    userData?.ownerStatus ===
+      "Approved" &&
+    userData?.isLeagueOwner === true;
+
+  const resolvedOwnerPlan =
+    getCurrentOwnerPlan(userData);
+
+  const upgradeAmountDueCents =
+    useMemo(() => {
+      if (
+        !isApprovedOwner ||
+        !selectedPlan
+      ) {
+        return 0;
+      }
+
+      return getAmountDueCents({
+        currentPlan: resolvedOwnerPlan,
+        requestedPlan: selectedPlan,
+      });
+    }, [
+      isApprovedOwner,
+      selectedPlan,
+      resolvedOwnerPlan,
+    ]);
+
   if (loading) {
     return (
       <AppShell>
@@ -271,22 +367,15 @@ export default function UpgradePlan() {
     );
   }
 
-  const isApprovedOwner =
-    userData?.ownerStatus ===
-      "Approved" &&
-    userData?.isLeagueOwner === true;
-
   const currentPlan =
-    isApprovedOwner &&
-    userData?.ownerPlan
-      ? userData.ownerPlan
+    isApprovedOwner
+      ? resolvedOwnerPlan
       : "Free";
 
   const upgradeablePlans =
     isApprovedOwner
       ? getUpgradeablePlans(
-          userData.ownerPlan ||
-            "None"
+          resolvedOwnerPlan
         )
       : [];
 
@@ -333,6 +422,22 @@ export default function UpgradePlan() {
 
   const isPlanSelectable = (planId) =>
     !disabledPlans.includes(planId);
+
+  const upgradePaymentRequired =
+    !isBetaMode &&
+    isSquareCheckoutEnabled() &&
+    isApprovedOwner &&
+    Boolean(selectedPlan) &&
+    upgradeAmountDueCents > 0;
+
+  const isPaymentFormReady =
+    !upgradePaymentRequired ||
+    Boolean(tokenizePayment);
+
+  const upgradeButtonDisabled =
+    submitting ||
+    (upgradePaymentRequired &&
+      !isPaymentFormReady);
 
   return (
     <AppShell className="sd-page--narrow">
@@ -383,9 +488,10 @@ export default function UpgradePlan() {
             !isBetaMode && (
             <p className="sd-text sd-text--muted sd-text--sm">
               Select a higher plan to
-              request an upgrade. Your
-              current plan and lower tiers
-              cannot be selected.
+              request an upgrade. You
+              will pay only the upgrade
+              balance before your request
+              is reviewed.
             </p>
           )}
         </header>
@@ -407,7 +513,7 @@ export default function UpgradePlan() {
             }
             currentPlan={
               isApprovedOwner
-                ? userData.ownerPlan
+                ? resolvedOwnerPlan
                 : null
             }
           />
@@ -426,7 +532,7 @@ export default function UpgradePlan() {
           <PlanBenefitsTable
             currentPlan={
               isApprovedOwner
-                ? userData.ownerPlan
+                ? resolvedOwnerPlan
                 : null
             }
             selectedPlan={selectedPlan}
@@ -521,6 +627,38 @@ export default function UpgradePlan() {
         </section>
         )}
 
+        {upgradePaymentRequired && (
+          <section className="sd-upgrade-plan__section sd-upgrade-plan__payment">
+            <h2 className="sd-heading sd-heading--sm">
+              Upgrade Payment
+            </h2>
+            <p className="sd-text">
+              Upgrade balance due now:{" "}
+              <strong>
+                {formatAmountDue(
+                  upgradeAmountDueCents
+                )}
+              </strong>
+            </p>
+            <p className="sd-text sd-text--muted sd-text--sm">
+              Payment is required before
+              your upgrade request can be
+              submitted for admin approval.
+            </p>
+            <SquarePaymentForm
+              onTokenizeReady={
+                handleTokenizeReady
+              }
+              onError={setPaymentFormError}
+            />
+            {paymentFormError && (
+              <div className="sd-alert sd-alert--warning">
+                {paymentFormError}
+              </div>
+            )}
+          </section>
+        )}
+
         <div className="sd-upgrade-plan__actions">
           {isBetaMode ? (
             <Button
@@ -560,11 +698,13 @@ export default function UpgradePlan() {
                     requestUpgrade
                   }
                   disabled={
-                    submitting
+                    upgradeButtonDisabled
                   }
                 >
-                  Upgrade to{" "}
-                  {selectedPlan}
+                  {upgradePaymentRequired &&
+                  !isPaymentFormReady
+                    ? "Waiting for payment form..."
+                    : `Upgrade to ${selectedPlan}`}
                 </Button>
               )}
 

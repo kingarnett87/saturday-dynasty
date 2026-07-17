@@ -25,6 +25,9 @@ import {
   hasActiveOwnerSubscription,
   isAppBetaMode,
 } from "./subscriptionAccess";
+import {
+  resolveOwnerPlanFromInput,
+} from "./ownerApplicationPricing";
 
 const PLAN_RANK = {
   None: 0,
@@ -94,9 +97,17 @@ export function canUpgradeToPlan(
   requestedPlan
 ) {
   const currentRank =
-    PLAN_RANK[currentPlan] ?? 0;
+    PLAN_RANK[
+      resolveOwnerPlanFromInput(
+        currentPlan
+      )
+    ] ?? 0;
   const requestedRank =
-    PLAN_RANK[requestedPlan] ?? 0;
+    PLAN_RANK[
+      resolveOwnerPlanFromInput(
+        requestedPlan
+      )
+    ] ?? 0;
 
   return (
     requestedRank > currentRank
@@ -107,7 +118,11 @@ export function getUpgradeablePlans(
   currentPlan
 ) {
   const currentRank =
-    PLAN_RANK[currentPlan] ?? 0;
+    PLAN_RANK[
+      resolveOwnerPlanFromInput(
+        currentPlan
+      )
+    ] ?? 0;
 
   return Object.entries(
     PLAN_RANK

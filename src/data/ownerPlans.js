@@ -87,7 +87,7 @@ export const FOUNDING_OWNER_CARD = {
 };
 
 export const OWNER_PLAN_UPGRADE_NOTE =
-  "All owner plans are billed annually.";
+  "All owner plans are billed annually. Plan upgrades charge only the upgrade balance before admin approval.";
 
 export const SUBSCRIPTION_MODAL_COPY = {
   title: "Become a League Owner",

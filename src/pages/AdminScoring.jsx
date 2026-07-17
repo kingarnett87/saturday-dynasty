@@ -35,6 +35,14 @@ import {
   getSeasonWeekRangeLabel,
 } from "../utils/seasonConfig";
 
+function formatWeekLabel(week) {
+  if (week == null || week === "") {
+    return "—";
+  }
+
+  return `Week ${week}`;
+}
+
 function StatusItem({
   label,
   value,
@@ -148,6 +156,8 @@ export default function AdminScoring() {
     currentWeek,
     mode: systemMode,
     isBetaMode,
+    lastImportWeek,
+    lastProcessedWeek,
   } = useSystemMode();
 
   useEffect(() => {
@@ -360,7 +370,7 @@ export default function AdminScoring() {
             await resetBetaScoresData();
 
           setMessage(
-            `Beta reset complete.\n\nTeam Scores Deleted: ${result.teamScoresDeleted}\nWeekly Scores Deleted: ${result.weeklyScoresDeleted}\nMembers Reset: ${result.membersReset}\nUsers Reset: ${result.usersReset}\nLeagues Reset: ${result.leaguesReset}\nMVP Documents Deleted: ${result.mvpDocsDeleted}\nActivity Items Deleted: ${result.activityItemsDeleted}\nLeague Records Reset: ${result.recordsReset}\n\nRefreshing to clear cached scores...`
+            `Beta reset complete.\n\nTeam Scores Deleted: ${result.teamScoresDeleted}\nWeekly Scores Deleted: ${result.weeklyScoresDeleted}\nMembers Reset: ${result.membersReset}\nUsers Reset: ${result.usersReset}\nLeagues Reset: ${result.leaguesReset}\nMVP Documents Deleted: ${result.mvpDocsDeleted}\nActivity Items Deleted: ${result.activityItemsDeleted}\nLeague Records Reset: ${result.recordsReset}\nLast Import Week: cleared\nLast Processed Week: cleared\n\nRefreshing to clear cached scores...`
           );
 
           window.setTimeout(() => {
@@ -484,6 +494,19 @@ export default function AdminScoring() {
                 : `Week ${activeWeek}`
             }
             highlight
+          />
+          <StatusItem
+            label="Last Processed Week"
+            value={formatWeekLabel(
+              lastProcessedWeek
+            )}
+            highlight
+          />
+          <StatusItem
+            label="Last Import Week"
+            value={formatWeekLabel(
+              lastImportWeek
+            )}
           />
           <StatusItem
             label="System Mode"

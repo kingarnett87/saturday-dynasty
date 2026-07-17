@@ -68,11 +68,13 @@ export default function RankLeagueCard({
             {rankDisplay}
           </div>
         </div>
-        <div className="sd-rank-card__ring">
+        <div
+          className="sd-rank-card__ring"
+          title="Season total points"
+          aria-label={`${league.totalPoints || 0} total points`}
+        >
           <span className="sd-rank-card__ring-value">
-            {league.placement < 999
-              ? animatedRank
-              : "—"}
+            {animatedPoints}
           </span>
         </div>
       </div>
@@ -92,7 +94,7 @@ export default function RankLeagueCard({
           <BigChallengeBadge />
         )}
         <Badge variant="green">
-          {animatedPoints} pts
+          {animatedPoints} pts total
         </Badge>
       </div>
 

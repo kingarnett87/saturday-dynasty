@@ -11,6 +11,7 @@ import {
   deleteDocRefsInBatches,
 } from "./firestoreServer";
 import { notifyScoreDataInvalidated } from "./scoreCache";
+import { writeSystemSettings } from "./systemSettingsWrite";
 
 const LEAGUE_RECORDS_DOC_ID =
   "allTime";
@@ -256,6 +257,15 @@ export async function resetBetaScoresData() {
     }
   );
 
+  await writeSystemSettings(
+    {
+      lastImportWeek: null,
+      lastProcessedWeek: null,
+      armyNavyResult: null,
+    },
+    "RESET BETA SCORES"
+  );
+
   notifyScoreDataInvalidated(
     "beta-scores-reset"
   );
@@ -269,8 +279,10 @@ export async function resetBetaScoresData() {
     mvpDocsDeleted,
     activityItemsDeleted,
     recordsReset,
+    lastImportWeek: null,
+    lastProcessedWeek: null,
   };
 }
 
 export const RESET_BETA_WARNING_MESSAGE =
-  "⚠ WARNING\n\nThis will permanently delete:\n\n• Team Scores\n• Weekly Scores\n• Standings\n• MVP Awards\n• MVP History\n• Score-related Activity\n• League Records\n\nType RESET to continue.";
+  "⚠ WARNING\n\nThis will permanently delete:\n\n• Team Scores\n• Weekly Scores\n• Standings\n• MVP Awards\n• MVP History\n• Score-related Activity\n• League Records\n\nIt will also restart Last Import Week and Last Processed Week tracking.\n\nType RESET to continue.";

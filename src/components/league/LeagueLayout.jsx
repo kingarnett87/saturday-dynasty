@@ -21,6 +21,8 @@ import AdminReadOnlyBanner from "../AdminReadOnlyBanner";
 
 import LeagueHeader from "./LeagueHeader";
 import LeagueNav from "./LeagueNav";
+import ChampionshipPrizesBanner from "../dashboard/ChampionshipPrizesBanner";
+import { isFlagshipLeague } from "../../utils/flagshipLeague";
 
 export default function LeagueLayout() {
   const { league, loading, leagueId } =
@@ -121,6 +123,12 @@ export default function LeagueLayout() {
       />
 
       <div className="sd-league-content">
+        {isFlagshipLeague(league) &&
+          !isAdmin &&
+          !isAdminView && (
+            <ChampionshipPrizesBanner />
+          )}
+
         <Outlet
           context={{
             league,

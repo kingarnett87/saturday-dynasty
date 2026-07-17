@@ -33,7 +33,6 @@ import {
 } from "../utils/planPermissions";
 import BetaTesterBadge from "../components/common/BetaTesterBadge";
 import PublicLaunchBanner from "../components/dashboard/PublicLaunchBanner";
-import ChampionshipPrizesBanner from "../components/dashboard/ChampionshipPrizesBanner";
 import { isAdminUser } from "../utils/admin";
 import {
   isUserWeeklyMvpWinner,
@@ -53,6 +52,7 @@ import {
   getOfficialLeagueMemberPicks,
   FLAGSHIP_REQUIRED_MESSAGE,
 } from "../utils/flagshipLeague";
+import { buildLeagueSummary } from "../utils/loadUserLeagues";
 
 function formatPlacement(rank) {
   if (!rank || rank < 1) {
@@ -75,122 +75,6 @@ function formatPlacement(rank) {
   }
 
   return `${rank}${suffix} Place`;
-}
-
-async function buildLeagueSummary(
-  league,
-  currentUser
-) {
-  let membersSnapshot = {
-    docs: [],
-  };
-  let memberData = {};
-
-  try {
-    membersSnapshot =
-      await getDocs(
-        collection(
-          db,
-          "leagues",
-          league.id,
-          "members"
-        )
-      );
-  } catch (error) {
-    console.warn(
-      "[Dashboard] members collection read failed",
-      {
-        leagueId: league.id,
-        code: error?.code,
-        message: error?.message,
-      }
-    );
-  }
-
-  try {
-    const memberDoc =
-      await getDoc(
-        doc(
-          db,
-          "leagues",
-          league.id,
-          "members",
-          currentUser.uid
-        )
-      );
-
-    memberData = memberDoc.exists()
-      ? memberDoc.data()
-      : {};
-  } catch (error) {
-    console.warn(
-      "[Dashboard] member doc read failed",
-      {
-        leagueId: league.id,
-        path: `leagues/${league.id}/members/${currentUser.uid}`,
-        code: error?.code,
-        message: error?.message,
-      }
-    );
-  }
-
-  const members =
-    membersSnapshot.docs.map(
-      (memberDoc) => ({
-        id: memberDoc.id,
-        totalPoints:
-          memberDoc.data()
-            .totalPoints || 0,
-      })
-    );
-
-  members.sort(
-    (a, b) =>
-      b.totalPoints -
-      a.totalPoints
-  );
-
-  const rankIndex =
-    members.findIndex(
-      (member) =>
-        member.id ===
-        currentUser.uid
-    );
-
-  const placement =
-    rankIndex >= 0
-      ? rankIndex + 1
-      : 999;
-
-  return {
-    id: league.id,
-    leagueName:
-      league.leagueName,
-    leagueType:
-      league.leagueType ||
-      "standard",
-    placement,
-    totalPoints:
-      memberData.totalPoints || 0,
-    weeklyMvpCount:
-      memberData.weeklyMvpCount || 0,
-    secTeam:
-      memberData.secTeam || null,
-    bigTenTeam:
-      memberData.bigTenTeam ||
-      null,
-    accTeam:
-      memberData.accTeam || null,
-    big12Team:
-      memberData.big12Team ||
-      null,
-    g5Team:
-      memberData.g5Team || null,
-    armyScore:
-      memberData.armyScore ?? null,
-    navyScore:
-      memberData.navyScore ?? null,
-  };
 }
 
 export default function Dashboard() {
@@ -856,9 +740,6 @@ export default function Dashboard() {
           </p>
         </article>
         )}
-        {!isAdmin && (
-          <ChampionshipPrizesBanner />
-        )}
       </div>
 
       <div className="sd-stadium-panel sd-stack sd-stack--lg sd-dashboard-desktop-only">
@@ -888,10 +769,6 @@ export default function Dashboard() {
             Maximum 4 points per team · Maximum 20 points per player per week
           </p>
         </Card>
-        )}
-
-        {!isAdmin && (
-          <ChampionshipPrizesBanner />
         )}
 
         {isBetaMode && !isAdmin && (

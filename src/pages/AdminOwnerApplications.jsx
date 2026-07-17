@@ -5,8 +5,6 @@ import { onAuthStateChanged } from "firebase/auth";
 import {
   collection,
   getDocs,
-  updateDoc,
-  doc,
 } from "firebase/firestore";
 
 import {
@@ -18,22 +16,13 @@ import PageNav from "../components/PageNav";
 import OwnerApplicationDetailsModal from "../components/owner/OwnerApplicationDetailsModal";
 
 import {
-  getOwnerPlanFromApplication
-} from "../utils/planPermissions";
-import {
-  getTierFromOwnerPlan,
-} from "../config/subscriptionPlans";
-import {
-  buildSubscriptionPatchForTier,
-} from "../utils/subscriptionDefaults";
-import {
-  SUBSCRIPTION_ANALYTICS_EVENTS,
-  trackSubscriptionEvent,
-} from "../utils/subscriptionAnalytics";
-import {
   approveOwnerApplication,
   rejectOwnerApplication,
 } from "../utils/ownerApplicationSubmit";
+import {
+  approveOwnerUpgrade,
+  rejectOwnerUpgrade,
+} from "../utils/ownerUpgrade";
 
 import { isAdminUser } from "../utils/admin";
 import {
@@ -194,39 +183,8 @@ export default function AdminOwnerApplications() {
   const approveUpgradeRequest =
     async (request) => {
       try {
-        const tier =
-          getTierFromOwnerPlan(
-            request.requestedPlan
-          );
-
-        await updateDoc(
-          doc(
-            db,
-            "users",
-            request.uid
-          ),
-          buildSubscriptionPatchForTier(
-            tier
-          )
-        );
-
-        await trackSubscriptionEvent(
-          SUBSCRIPTION_ANALYTICS_EVENTS.SUBSCRIPTION_STARTED,
-          {
-            uid: request.uid,
-            subscriptionTier: tier,
-          }
-        );
-
-        await updateDoc(
-          doc(
-            db,
-            "ownerUpgradeRequests",
-            request.id
-          ),
-          {
-            status: "Approved",
-          }
+        await approveOwnerUpgrade(
+          request.id
         );
 
         await loadOwnerData();
@@ -238,16 +196,17 @@ export default function AdminOwnerApplications() {
 
   const rejectUpgradeRequest =
     async (request) => {
+      const confirmed = window.confirm(
+        "Reject this upgrade request and issue a refund?"
+      );
+
+      if (!confirmed) {
+        return;
+      }
+
       try {
-        await updateDoc(
-          doc(
-            db,
-            "ownerUpgradeRequests",
-            request.id
-          ),
-          {
-            status: "Rejected",
-          }
+        await rejectOwnerUpgrade(
+          request.id
         );
 
         await loadOwnerData();
@@ -341,6 +300,22 @@ export default function AdminOwnerApplications() {
     return `$${(cents / 100).toFixed(2)}`;
   };
 
+  const getUpgradePaymentStatus = (
+    request
+  ) =>
+    request.paymentStatus ||
+    (request.status === "Pending"
+      ? "unpaid"
+      : "unknown");
+
+  const isReviewableUpgrade = (
+    request
+  ) =>
+    getUpgradePaymentStatus(
+      request
+    ) === "paid" &&
+    request.status === "Pending";
+
   const isReviewableApplication = (app) =>
     getPaymentStatus(app) === "paid" &&
     getApplicationStatus(app) ===
@@ -368,8 +343,11 @@ export default function AdminOwnerApplications() {
   const pendingUpgradeRequests =
     safeUpgrades.filter(
       (request) =>
+        getUpgradePaymentStatus(
+          request
+        ) === "paid" &&
         request?.status ===
-        "Pending"
+          "Pending"
     );
 
   const approvedUpgradeRequests =
@@ -613,8 +591,14 @@ export default function AdminOwnerApplications() {
               {request.requestedPlan ||
                 "Unknown"}
               {" · "}
+              {formatAmountPaid(request)}
+              {" · "}
               {request.status ||
                 "Unknown"}
+              {" · "}
+              {getUpgradePaymentStatus(
+                request
+              )}
             </span>
           </div>
         </div>
@@ -667,15 +651,34 @@ export default function AdminOwnerApplications() {
           </p>
 
           <p>
+            <strong>
+              Amount Paid:
+            </strong>{" "}
+            {formatAmountPaid(request)}
+          </p>
+
+          <p>
+            <strong>
+              Payment Status:
+            </strong>{" "}
+            {getUpgradePaymentStatus(
+              request
+            )}
+          </p>
+
+          <p>
             <strong>Status:</strong>{" "}
             {request.status ||
               "Unknown"}
           </p>
 
-          {request.status ===
-            "Pending" && (
+          {isReviewableUpgrade(
+            request
+          ) && (
             <>
               <button
+                type="button"
+                className="sd-btn sd-btn--gold"
                 onClick={() =>
                   approveUpgradeRequest(
                     request
@@ -686,6 +689,8 @@ export default function AdminOwnerApplications() {
               </button>
 
               <button
+                type="button"
+                className="sd-btn sd-btn--danger"
                 onClick={() =>
                   rejectUpgradeRequest(
                     request
@@ -696,7 +701,7 @@ export default function AdminOwnerApplications() {
                     "10px",
                 }}
               >
-                Reject
+                Reject & Refund
               </button>
             </>
           )}

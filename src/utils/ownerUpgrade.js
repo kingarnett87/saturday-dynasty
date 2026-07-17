@@ -1,110 +1,74 @@
 import {
-  addDoc,
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  query,
-  serverTimestamp,
-  where,
-} from "firebase/firestore";
+  getFunctions,
+  httpsCallable,
+} from "firebase/functions";
 
-import { auth, db } from "../firebase";
-import {
-  canUpgradeToPlan,
-} from "./planPermissions";
+import { app } from "../firebase";
+
+const REGION = "us-central1";
+
+function getFunctionsClient() {
+  return getFunctions(
+    app,
+    REGION
+  );
+}
 
 export async function requestOwnerPlanUpgrade(
-  requestedPlan
+  requestedPlan,
+  sourceId = null
 ) {
-  const user = auth.currentUser;
-
-  if (!user) {
-    throw new Error(
-      "Not logged in."
+  const functions =
+    getFunctionsClient();
+  const submitUpgrade =
+    httpsCallable(
+      functions,
+      "submitPaidOwnerUpgrade"
     );
-  }
 
-  const userDoc = await getDoc(
-    doc(db, "users", user.uid)
-  );
-
-  if (!userDoc.exists()) {
-    throw new Error(
-      "User profile not found."
-    );
-  }
-
-  const userData =
-    userDoc.data();
-
-  const currentPlan =
-    userData.ownerPlan || "None";
-
-  if (
-    userData.ownerStatus !==
-      "Approved" ||
-    userData.isLeagueOwner !==
-      true
-  ) {
-    throw new Error(
-      "You must be an approved league owner to request a plan upgrade."
-    );
-  }
-
-  if (
-    !canUpgradeToPlan(
-      currentPlan,
-      requestedPlan
-    )
-  ) {
-    throw new Error(
-      "Owner plans may only move upward."
-    );
-  }
-
-  const pendingQuery = query(
-    collection(
-      db,
-      "ownerUpgradeRequests"
-    ),
-    where("uid", "==", user.uid),
-    where(
-      "status",
-      "==",
-      "Pending"
-    )
-  );
-
-  const pendingSnapshot =
-    await getDocs(pendingQuery);
-
-  if (
-    !pendingSnapshot.empty
-  ) {
-    throw new Error(
-      "You already have a pending upgrade request."
-    );
-  }
-
-  const username =
-    userData.username ||
-    user.email;
-
-  await addDoc(
-    collection(
-      db,
-      "ownerUpgradeRequests"
-    ),
-    {
-      uid: user.uid,
-      username,
-      email: user.email,
-      currentPlan,
+  const result =
+    await submitUpgrade({
       requestedPlan,
-      status: "Pending",
-      createdAt:
-        serverTimestamp(),
-    }
-  );
+      sourceId,
+    });
+
+  return result.data;
+}
+
+export async function approveOwnerUpgrade(
+  requestId
+) {
+  const functions =
+    getFunctionsClient();
+  const approveUpgrade =
+    httpsCallable(
+      functions,
+      "approveOwnerUpgrade"
+    );
+
+  const result =
+    await approveUpgrade({
+      requestId,
+    });
+
+  return result.data;
+}
+
+export async function rejectOwnerUpgrade(
+  requestId
+) {
+  const functions =
+    getFunctionsClient();
+  const rejectUpgrade =
+    httpsCallable(
+      functions,
+      "rejectOwnerUpgrade"
+    );
+
+  const result =
+    await rejectUpgrade({
+      requestId,
+    });
+
+  return result.data;
 }

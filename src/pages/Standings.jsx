@@ -13,9 +13,8 @@ import {
 import { db } from "../firebase";
 import { Badge } from "../components/ui";
 import AppLoading from "../components/common/AppLoading";
-import {
-  buildMemberDisplayRecord,
-} from "../utils/memberDisplay";
+import { buildMemberDisplayRecord } from "../utils/memberDisplay";
+import { getWeeklyScoreTotalsForLeague, resolveMemberTotalPoints } from "../utils/weeklyScoreTotals";
 import {
   isOfficialLeague,
 } from "../utils/officialLeague";
@@ -171,7 +170,7 @@ export default function Standings() {
 
   useEffect(() => {
     loadStandings();
-  }, []);
+  }, [leagueId]);
 
   const loadStandings = async () => {
     try {
@@ -204,17 +203,43 @@ export default function Standings() {
         )
       );
 
+      let weeklyScoreTotals =
+        new Map();
+
+      try {
+        weeklyScoreTotals =
+          await getWeeklyScoreTotalsForLeague(
+            leagueId
+          );
+      } catch (weeklyScoreError) {
+        console.warn(
+          "[Standings] weeklyScores query failed; using member totals",
+          weeklyScoreError
+        );
+      }
+
       const standingsData = [];
 
       for (const memberDoc of membersSnapshot.docs) {
         const memberData = memberDoc.data();
 
-        standingsData.push(
+        const displayRecord =
           await buildMemberDisplayRecord({
             memberUid: memberDoc.id,
             memberData,
             leagueOwnerEmail: leagueOwner,
-          })
+          });
+
+        displayRecord.totalPoints =
+          resolveMemberTotalPoints(
+            memberData,
+            weeklyScoreTotals.get(
+              memberDoc.id
+            ) || 0
+          );
+
+        standingsData.push(
+          displayRecord
         );
       }
 
@@ -230,16 +255,21 @@ export default function Standings() {
 
       normalizedStandings.sort(
         (a, b) =>
+          (b.totalPoints || 0) -
+          (a.totalPoints || 0) ||
           (a.currentRank ||
             999) -
           (b.currentRank ||
-            999) ||
-          (b.totalPoints || 0) -
-          (a.totalPoints || 0)
+            999)
       );
 
       setStandings(
-        normalizedStandings
+        normalizedStandings.map(
+          (player, index) => ({
+            ...player,
+            currentRank: index + 1,
+          })
+        )
       );
     } catch (error) {
       console.error(error);
@@ -301,13 +331,19 @@ export default function Standings() {
         </header>
 
         <div className="sd-standings-board__list">
-          {standings.map((player, index) => (
-            <LeaderboardRow
-              key={player.id}
-              player={player}
-              index={index}
-            />
-          ))}
+          {standings.length === 0 ? (
+            <p className="sd-text sd-text--muted sd-text--sm sd-standings-board__empty">
+              No standings yet. Scores will appear here after the first week is processed.
+            </p>
+          ) : (
+            standings.map((player, index) => (
+              <LeaderboardRow
+                key={player.id}
+                player={player}
+                index={index}
+              />
+            ))
+          )}
         </div>
       </section>
     </div>

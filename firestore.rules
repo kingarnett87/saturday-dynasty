@@ -473,7 +473,13 @@ service cloud.firestore {
       allow read, create, update, delete: if isAdmin();
 
       allow read: if isSignedIn()
-        && resource.data.userId == request.auth.uid;
+        && (
+          resource.data.userId == request.auth.uid
+          || (
+            resource.data.keys().hasAny(['leagueId'])
+            && isLeagueMember(resource.data.leagueId)
+          )
+        );
     }
 
     // =========================
@@ -500,18 +506,7 @@ service cloud.firestore {
         || resource.data.uid == request.auth.uid
       );
 
-      allow create: if isSignedIn()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.email == authEmail()
-        && request.resource.data.status == 'Pending'
-        && request.resource.data.currentPlan is string
-        && request.resource.data.requestedPlan in [
-          'Basic', 'Premium', 'Pro', 'Elite'
-        ];
-
-      allow update: if isAdmin();
-
-      allow delete: if false;
+      allow create, update, delete: if false;
     }
 
     // =========================

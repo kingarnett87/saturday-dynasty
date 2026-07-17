@@ -533,7 +533,9 @@
 }
 
 .sd-subscription-modal:has(.sd-square-payment),
-.sd-moderation-panel:has(.sd-square-payment) {
+.sd-moderation-panel:has(.sd-square-payment),
+.sd-upgrade-plan__payment:has(.sd-square-payment),
+.sd-square-payment {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -5302,6 +5304,12 @@
   background: rgba(0, 0, 0, 0.15);
 }
 
+.sd-standings-board__empty {
+  margin: 0;
+  padding: var(--sd-space-lg);
+  text-align: center;
+}
+
 .sd-lb-row {
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr);
@@ -5765,6 +5773,13 @@
   margin: 0;
   font-size: 0.9rem;
   color: var(--sd-text-muted);
+}
+
+.sd-upgrade-plan__payment {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  position: relative;
+  z-index: 2;
 }
 
 .sd-upgrade-plan__section {

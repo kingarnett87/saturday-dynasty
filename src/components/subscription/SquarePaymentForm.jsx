@@ -1,5 +1,7 @@
 import {
   useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -21,6 +23,23 @@ const SQUARE_SDK_URL =
     : "https://sandbox.web.squarecdn.com/v1/square.js";
 
 let squareSdkPromise = null;
+let squareCardMountChain =
+  Promise.resolve();
+
+function withSquareCardMountLock(
+  task
+) {
+  const next =
+    squareCardMountChain.then(
+      task,
+      task
+    );
+
+  squareCardMountChain =
+    next.catch(() => {});
+
+  return next;
+}
 
 function maskConfigValue(value) {
   if (!value) {
@@ -109,20 +128,55 @@ function loadSquareSdk() {
   return squareSdkPromise;
 }
 
+function clearCardContainer(
+  container
+) {
+  if (!container) {
+    return;
+  }
+
+  container.replaceChildren();
+}
+
 export default function SquarePaymentForm({
   onTokenizeReady,
   onError,
 }) {
+  const containerId = useId().replace(
+    /:/g,
+    ""
+  );
   const cardContainerRef =
     useRef(null);
   const cardRef = useRef(null);
   const onTokenizeReadyRef =
     useRef(onTokenizeReady);
   const onErrorRef = useRef(onError);
+  const initStateRef =
+    useRef("loading");
   const [initState, setInitState] =
     useState("loading");
   const [initError, setInitError] =
     useState(null);
+
+  const setInitStateLogged = (
+    nextState,
+    reason
+  ) => {
+    console.log(
+      LOG_PREFIX,
+      "initState changing:",
+      initStateRef.current,
+      "→",
+      nextState,
+      reason
+        ? `(${reason})`
+        : ""
+    );
+    initStateRef.current =
+      nextState;
+    setInitState(nextState);
+  };
 
   useEffect(() => {
     console.log(
@@ -135,31 +189,15 @@ export default function SquarePaymentForm({
     );
   }, [initState, initError]);
 
-  const setInitStateLogged = (
-    nextState,
-    reason
-  ) => {
-    console.log(
-      LOG_PREFIX,
-      "initState changing:",
-      initState,
-      "→",
-      nextState,
-      reason
-        ? `(${reason})`
-        : ""
-    );
-    setInitState(nextState);
-  };
-
   useEffect(() => {
     onTokenizeReadyRef.current =
       onTokenizeReady;
     onErrorRef.current = onError;
   }, [onError, onTokenizeReady]);
 
-  useEffect(() => {
-    let cancelled = false;
+  useLayoutEffect(() => {
+    let active = true;
+    let stallTimer;
 
     const reportError = (errorMessage) => {
       console.error(
@@ -184,6 +222,14 @@ export default function SquarePaymentForm({
       const initRunId = Math.random()
         .toString(36)
         .slice(2, 8);
+
+      await new Promise((resolve) => {
+        window.setTimeout(resolve, 0);
+      });
+
+      if (!active) {
+        return;
+      }
 
       console.log(
         LOG_PREFIX,
@@ -211,39 +257,61 @@ export default function SquarePaymentForm({
         }
       );
 
-      const stallTimer = window.setTimeout(
+      stallTimer = window.setTimeout(
         () => {
-          console.warn(
-            LOG_PREFIX,
-            `[run ${initRunId}] Still loading after 15s — initialization may be stuck. Check logs for the last completed step in [initializeSquareCard].`
-          );
+          if (
+            active &&
+            initStateRef.current ===
+              "loading"
+          ) {
+            reportError(
+              "Payment form is taking too long to load. Refresh the page and try again."
+            );
+          }
         },
-        15000
+        20000
       );
 
       try {
-        console.log(
-          LOG_PREFIX,
-          `[run ${initRunId}] Delegating to initializeSquareCard...`
+        const card =
+          await withSquareCardMountLock(
+            async () => {
+              const container =
+                cardContainerRef.current;
+
+              if (!container) {
+                throw new Error(
+                  "Payment card container is not mounted."
+                );
+              }
+
+              clearCardContainer(
+                container
+              );
+
+              return initializeSquareCard(
+                {
+                  applicationId:
+                    SQUARE_CONFIG.APPLICATION_ID,
+                  locationId:
+                    SQUARE_CONFIG.LOCATION_ID,
+                  containerElement:
+                    container,
+                  loadSquare:
+                    loadSquareSdk,
+                }
+              );
+            }
+          );
+
+        window.clearTimeout(
+          stallTimer
         );
 
-        const card =
-          await initializeSquareCard({
-            applicationId:
-              SQUARE_CONFIG.APPLICATION_ID,
-            locationId:
-              SQUARE_CONFIG.LOCATION_ID,
-            containerElement:
-              cardContainerRef.current,
-            loadSquare: loadSquareSdk,
-          });
-
-        window.clearTimeout(stallTimer);
-
-        if (cancelled) {
+        if (!active) {
           console.warn(
             LOG_PREFIX,
-            `[run ${initRunId}] Initialization cancelled after card attach — initState will NOT update (effect cleanup ran). This run is abandoned.`
+            `[run ${initRunId}] Initialization cancelled after card attach`
           );
           card.destroy?.();
           return;
@@ -295,25 +363,28 @@ export default function SquarePaymentForm({
           }
         );
       } catch (error) {
-        window.clearTimeout(stallTimer);
+        window.clearTimeout(
+          stallTimer
+        );
 
-        if (!cancelled) {
-          const errorMessage =
-            error?.message ||
-            "Unable to initialize Square payment form.";
-          console.error(
-            LOG_PREFIX,
-            `[run ${initRunId}] Initialization failed:`,
-            error
-          );
-          reportError(errorMessage);
-        } else {
+        if (!active) {
           console.warn(
             LOG_PREFIX,
             `[run ${initRunId}] Initialization failed after effect cleanup — error suppressed:`,
             error
           );
+          return;
         }
+
+        const errorMessage =
+          error?.message ||
+          "Unable to initialize Square payment form.";
+        console.error(
+          LOG_PREFIX,
+          `[run ${initRunId}] Initialization failed:`,
+          error
+        );
+        reportError(errorMessage);
       }
     };
 
@@ -327,11 +398,15 @@ export default function SquarePaymentForm({
     return () => {
       console.log(
         LOG_PREFIX,
-        "Effect cleanup — cancelling init run, destroying card"
+        "Effect cleanup — destroying card and clearing container"
       );
-      cancelled = true;
+      active = false;
+      window.clearTimeout(stallTimer);
       cardRef.current?.destroy?.();
       cardRef.current = null;
+      clearCardContainer(
+        cardContainerRef.current
+      );
       onTokenizeReadyRef.current?.(
         null
       );
@@ -363,7 +438,7 @@ export default function SquarePaymentForm({
         </div>
       )}
       <div
-        id="square-card-container"
+        id={`square-card-${containerId}`}
         ref={cardContainerRef}
         className="sd-square-payment__card"
         hidden={initState === "error"}

@@ -980,26 +980,34 @@ export async function processLeagueScores({
     }
   );
 
-  const weeklyScoreDocs =
-    await fetchWeeklyScoresForWeekFromServer(
-      processedWeek
+  for (
+    let weekToClear = 1;
+    weekToClear <=
+      Number(processedWeek);
+    weekToClear += 1
+  ) {
+    const weeklyScoreDocs =
+      await fetchWeeklyScoresForWeekFromServer(
+        weekToClear
+      );
+
+    console.log(
+      "[processLeagueScores] clearing weeklyScores through processed week",
+      {
+        processedWeek,
+        weekToClear,
+        existingCount:
+          weeklyScoreDocs.length,
+      }
     );
 
-  console.log(
-    "[processLeagueScores] clearing weeklyScores for processed week",
-    {
-      processedWeek,
-      existingCount:
-        weeklyScoreDocs.length,
-    }
-  );
-
-  await deleteDocRefsInBatches(
-    weeklyScoreDocs.map(
-      (weeklyScoreDoc) =>
-        weeklyScoreDoc.ref
-    )
-  );
+    await deleteDocRefsInBatches(
+      weeklyScoreDocs.map(
+        (weeklyScoreDoc) =>
+          weeklyScoreDoc.ref
+      )
+    );
+  }
 
   let processedMembers = 0;
   let weeklyScoresCreated = 0;
@@ -1172,12 +1180,12 @@ export async function processLeagueScores({
         });
       }
 
-      for (const score of matchingWeekScores) {
+      for (const score of matchingScores) {
         const weeklyScorePayload = {
           userId: memberUid,
           leagueId,
           leagueName,
-          week: Number(processedWeek),
+          week: Number(score.week),
           team: score.team,
           points: score.points,
           opponent:
@@ -1217,7 +1225,7 @@ export async function processLeagueScores({
             documentId:
               weeklyScoreRef.id,
             team: score.team,
-            week: processedWeek,
+            week: Number(score.week),
             points: score.points,
           });
         } catch (weeklyScoreError) {
@@ -1227,7 +1235,7 @@ export async function processLeagueScores({
             message:
               weeklyScoreError?.message,
             team: score.team,
-            week: processedWeek,
+            week: Number(score.week),
           };
 
           weeklyScoresWriteResults.push(
