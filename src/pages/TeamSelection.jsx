@@ -21,13 +21,22 @@ import { useSystemMode } from "../hooks/useSystemMode";
 
 import {
   isRosterEditable,
-  isArmyNavyEditable,
-  getArmyNavyStatusMessage,
   getRosterWindowLabel,
   isLiveWeek1,
   getAutoScoreScheduleLabel,
   shouldApplyPerUserPickLocks,
 } from "../utils/rosterWindows";
+import {
+  ARMY_NAVY_DEADLINE_LABEL,
+  buildConferenceLockFields,
+  ensurePickLocksOnMember,
+  getAllSelectionsFinalMessage,
+  getArmyNavyEditableMessage,
+  getConferencePicksLockMessage,
+  isArmyNavyPicksLocked,
+  isConferencePicksLocked,
+  lockMemberConferencePicks,
+} from "../utils/pickLocks";
 import { isAdminUser } from "../utils/admin";
 import {
   addLeagueActivity,
@@ -39,7 +48,6 @@ import {
 } from "../utils/leagueTypes";
 import {
   isFlagshipLeague,
-  isFlagshipPicksLocked,
   confirmOfficialLeaguePicks,
   rememberOfficialLeagueId,
   syncFlagshipLeagueSetting,
@@ -251,14 +259,16 @@ export default function TeamSelection() {
         }
       }
 
-      await loadMemberData();
+      await loadMemberData(leagueData);
     } catch (error) {
       console.error(error);
       setLoading(false);
     }
   };
 
-  const loadMemberData = async () => {
+  const loadMemberData = async (
+    leagueData = league
+  ) => {
     try {
       const memberDoc = await getDoc(
         doc(
@@ -271,8 +281,30 @@ export default function TeamSelection() {
       );
 
       if (memberDoc.exists()) {
-        const data =
+        let data =
           memberDoc.data();
+
+        if (
+          leagueData &&
+          isFlagshipLeague(
+            leagueData
+          )
+        ) {
+          data =
+            await ensurePickLocksOnMember(
+              {
+                leagueId,
+                uid: auth.currentUser.uid,
+                memberData: data,
+                mode,
+                rosterPickOverride:
+                  rosterPickOverrideSetting,
+                currentWeek,
+                systemArmyNavyLocked:
+                  armyNavyLockedSetting,
+              }
+            );
+        }
 
         setMemberData(data);
 
@@ -321,11 +353,28 @@ export default function TeamSelection() {
   };
 
   const performSave = async () => {
-    const tiebreakerLocked =
-      !isArmyNavyEditable(
-        mode,
-        new Date(),
-        armyNavyLockedSetting
+    const now = new Date();
+    const pickLockOptions = {
+      mode,
+      rosterPickOverride:
+        rosterPickOverrideSetting,
+      now,
+      currentWeek,
+      isFlagship:
+        isFlagshipLeague(league),
+      systemArmyNavyLocked:
+        armyNavyLockedSetting,
+    };
+
+    const conferenceLocked =
+      isConferencePicksLocked(
+        memberData,
+        pickLockOptions
+      );
+    const armyNavyLocked =
+      isArmyNavyPicksLocked(
+        memberData,
+        pickLockOptions
       );
 
     try {
@@ -348,39 +397,47 @@ export default function TeamSelection() {
         shouldApplyPerUserPickLocks(
           mode,
           rosterPickOverrideSetting,
-          new Date(),
+          now,
           currentWeek
         );
+
+      const shouldLockConference =
+        isFlagship &&
+        picksComplete &&
+        !isAdmin &&
+        (perUserPickLocksApply ||
+          conferenceLocked);
 
       const payload = {
         email:
           auth.currentUser.email,
-        secTeam,
-        bigTenTeam,
-        accTeam,
-        big12Team,
-        g5Team,
-        teamsLocked: false,
       };
+
+      if (!conferenceLocked) {
+        payload.secTeam = secTeam;
+        payload.bigTenTeam = bigTenTeam;
+        payload.accTeam = accTeam;
+        payload.big12Team = big12Team;
+        payload.g5Team = g5Team;
+      }
 
       if (
         isFlagship &&
-        picksComplete &&
-        !isAdmin &&
-        perUserPickLocksApply
-      ) {
-        payload.teamsLocked = true;
-        payload.canEditTeams = false;
-        payload.fullSeasonAcknowledged = true;
-      } else if (
-        isFlagship &&
+        !conferenceLocked &&
         !perUserPickLocksApply
       ) {
         payload.teamsLocked = false;
         payload.canEditTeams = true;
       }
 
-      if (!tiebreakerLocked) {
+      if (shouldLockConference) {
+        Object.assign(
+          payload,
+          buildConferenceLockFields()
+        );
+      }
+
+      if (!armyNavyLocked) {
         payload.armyScore =
           Number(armyScore);
         payload.navyScore =
@@ -413,23 +470,22 @@ export default function TeamSelection() {
         );
 
       const lockAfterSave =
-        isFlagship &&
-        picksComplete &&
-        !isAdmin &&
-        perUserPickLocksApply;
+        shouldLockConference;
 
-      await addLeagueActivity(
-        leagueId,
-        "pick_update",
-        username,
-        lockAfterSave
-          ? "Locked full season team selections"
-          : isFlagship
-            ? "Updated full season team selections"
-            : "Updated team selections"
-      );
+      if (!conferenceLocked) {
+        await addLeagueActivity(
+          leagueId,
+          "pick_update",
+          username,
+          lockAfterSave
+            ? "Locked full season team selections"
+            : isFlagship
+              ? "Updated full season team selections"
+              : "Updated team selections"
+        );
+      }
 
-      if (!tiebreakerLocked) {
+      if (!armyNavyLocked) {
         await addLeagueActivity(
           leagueId,
           "army_navy_updated",
@@ -438,19 +494,52 @@ export default function TeamSelection() {
         );
       }
 
-      setMessage(
-        lockAfterSave
-          ? "✅ Full Season Picks Saved and Locked!"
-          : isFlagship
-            ? "✅ Full Season Picks Saved!"
-            : "✅ Teams Saved Successfully!"
-      );
+      if (
+        getAllSelectionsFinalMessage(
+          {
+            ...memberData,
+            ...payload,
+          },
+          pickLockOptions
+        )
+      ) {
+        setMessage(
+          "🔒 All Full Season selections are final."
+        );
+      } else if (lockAfterSave) {
+        setMessage(
+          "✅ Full Season Picks Saved and Locked!"
+        );
+      } else if (
+        conferenceLocked &&
+        !armyNavyLocked
+      ) {
+        setMessage(
+          "✅ Army–Navy tiebreaker saved."
+        );
+      } else if (isFlagship) {
+        setMessage(
+          "✅ Full Season Picks Saved!"
+        );
+      } else {
+        setMessage(
+          "✅ Teams Saved Successfully!"
+        );
+      }
 
       if (lockAfterSave) {
+        await lockMemberConferencePicks(
+          {
+            leagueId,
+            uid: auth.currentUser.uid,
+          }
+        );
+
         const confirmed =
           await confirmOfficialLeaguePicks(
             auth.currentUser.uid,
-            leagueId
+            leagueId,
+            { mode }
           );
 
         if (!confirmed) {
@@ -499,25 +588,55 @@ export default function TeamSelection() {
     const isFlagship =
       isFlagshipLeague(league);
 
+    const now = new Date();
+    const pickLockOptions = {
+      mode,
+      rosterPickOverride:
+        rosterPickOverrideSetting,
+      now,
+      currentWeek,
+      isFlagship,
+      systemArmyNavyLocked:
+        armyNavyLockedSetting,
+    };
+
+    const conferenceLocked =
+      isConferencePicksLocked(
+        memberData,
+        pickLockOptions
+      );
+    const armyNavyLocked =
+      isArmyNavyPicksLocked(
+        memberData,
+        pickLockOptions
+      );
+
+    if (
+      conferenceLocked &&
+      armyNavyLocked
+    ) {
+      setMessage(
+        "🔒 All Full Season selections are final."
+      );
+      return;
+    }
+
     const perUserPickLocksApply =
       shouldApplyPerUserPickLocks(
         mode,
         rosterPickOverrideSetting,
-        new Date(),
+        now,
         currentWeek
       );
 
     const flagshipLocked =
       !isBetaMode &&
-      perUserPickLocksApply &&
-      isFlagshipPicksLocked(
-        league,
-        memberData,
-        isAdmin,
-        mode
-      );
+      conferenceLocked;
 
-    if (flagshipLocked) {
+    if (
+      flagshipLocked &&
+      armyNavyLocked
+    ) {
       return;
     }
 
@@ -540,18 +659,15 @@ export default function TeamSelection() {
     const rosterOpen =
       isRosterEditable(
         mode,
-        new Date(),
+        now,
         currentWeek,
         rosterPickOverrideSetting
       );
-    const tiebreakerLocked =
-      !isArmyNavyEditable(
-        mode,
-        new Date(),
-        armyNavyLockedSetting
-      );
 
-    if (!rosterOpen) {
+    if (
+      !conferenceLocked &&
+      !rosterOpen
+    ) {
       setMessage(
         "Team changes are locked outside the weekly window."
       );
@@ -559,11 +675,12 @@ export default function TeamSelection() {
     }
 
     if (
-      !secTeam ||
-      !bigTenTeam ||
-      !accTeam ||
-      !big12Team ||
-      !g5Team
+      !conferenceLocked &&
+      (!secTeam ||
+        !bigTenTeam ||
+        !accTeam ||
+        !big12Team ||
+        !g5Team)
     ) {
       setMessage(
         "Please select all 5 teams."
@@ -572,7 +689,7 @@ export default function TeamSelection() {
     }
 
     if (
-      !tiebreakerLocked &&
+      !armyNavyLocked &&
       (armyScore === "" ||
         navyScore === "")
     ) {
@@ -585,7 +702,7 @@ export default function TeamSelection() {
     if (!isFlagship) {
       const confirmSave =
         window.confirm(
-          tiebreakerLocked
+          armyNavyLocked
             ? "Save your weekly team changes?"
             : "Are you sure you want to save your selections?"
         );
@@ -609,10 +726,24 @@ export default function TeamSelection() {
     await performSave();
   };
 
+  const now = new Date();
+  const isFlagship =
+    isFlagshipLeague(league);
+  const pickLockOptions = {
+    mode,
+    rosterPickOverride:
+      rosterPickOverrideSetting,
+    now,
+    currentWeek,
+    isFlagship,
+    systemArmyNavyLocked:
+      armyNavyLockedSetting,
+  };
+
   const rosterOpen =
     isRosterEditable(
       mode,
-      new Date(),
+      now,
       currentWeek,
       rosterPickOverrideSetting
     );
@@ -628,42 +759,45 @@ export default function TeamSelection() {
       mode,
       currentWeek
     );
-  const tiebreakerLocked =
-    !isArmyNavyEditable(
-      mode,
-      new Date(),
-      armyNavyLockedSetting
+
+  const conferenceLocked =
+    isConferencePicksLocked(
+      memberData,
+      pickLockOptions
     );
-  const armyNavyStatus =
-    getArmyNavyStatusMessage(
-      mode,
-      new Date(),
-      armyNavyLockedSetting
+  const armyNavyLocked =
+    isArmyNavyPicksLocked(
+      memberData,
+      pickLockOptions
+    );
+
+  const conferenceLockMessage =
+    getConferencePicksLockMessage(
+      memberData,
+      pickLockOptions
+    );
+  const armyNavyEditableMessage =
+    getArmyNavyEditableMessage(
+      memberData,
+      pickLockOptions
+    );
+  const allSelectionsFinalMessage =
+    getAllSelectionsFinalMessage(
+      memberData,
+      pickLockOptions
     );
 
   const isAdmin =
     isAdminUser(auth.currentUser);
   const isSeasonLong =
     isSeasonLongLeague(league);
-  const isFlagship =
-    isFlagshipLeague(league);
 
   const perUserPickLocksApply =
     shouldApplyPerUserPickLocks(
       mode,
       rosterPickOverrideSetting,
-      new Date(),
+      now,
       currentWeek
-    );
-
-  const flagshipPicksLocked =
-    !isBetaMode &&
-    perUserPickLocksApply &&
-    isFlagshipPicksLocked(
-      league,
-      memberData,
-      isAdmin,
-      mode
     );
 
   const seasonLongPicksLocked =
@@ -686,17 +820,20 @@ export default function TeamSelection() {
     !isAdminView &&
     rosterOpen &&
     !leagueSuspended &&
+    !conferenceLocked &&
     (isBetaMode ||
-      (!flagshipPicksLocked &&
-        !seasonLongPicksLocked));
+      !seasonLongPicksLocked);
   const tiebreakerEditable =
     !isAdminView &&
-    rosterOpen &&
-    !tiebreakerLocked &&
-    !leagueSuspended;
+    !armyNavyLocked &&
+    !leagueSuspended &&
+    (isFlagship
+      ? true
+      : rosterOpen);
 
   const showSaveButton =
-    teamsEditable;
+    teamsEditable ||
+    tiebreakerEditable;
 
   if (redirectTo) {
     return (
@@ -759,14 +896,21 @@ export default function TeamSelection() {
           </div>
         )}
 
-        {flagshipPicksLocked && (
+        {conferenceLockMessage && (
           <div className="sd-alert sd-alert--warning">
-            🔒 Full Season Picks Locked
-            <p className="sd-text sd-text--sm">
-              These selections are locked until the
-              team lock window opens or an admin
-              unlocks picks for all users.
-            </p>
+            {conferenceLockMessage}
+          </div>
+        )}
+
+        {armyNavyEditableMessage && (
+          <div className="sd-alert sd-alert--info">
+            {armyNavyEditableMessage}
+          </div>
+        )}
+
+        {allSelectionsFinalMessage && (
+          <div className="sd-alert sd-alert--warning">
+            {allSelectionsFinalMessage}
           </div>
         )}
 
@@ -820,7 +964,7 @@ export default function TeamSelection() {
               </>
             )}
             {" "}
-            Army vs Navy score prediction serves as the season tiebreaker and locks at season kickoff.
+            Army vs Navy score prediction serves as the season tiebreaker and locks on {ARMY_NAVY_DEADLINE_LABEL}.
           </p>
         </Card>
 
@@ -887,12 +1031,14 @@ export default function TeamSelection() {
             className="sd-text sd-text--sm"
             style={{
               fontWeight: 600,
-              color: armyNavyStatus.editable
+              color: tiebreakerEditable
                 ? "var(--sd-green)"
                 : "#dc2626",
             }}
           >
-            {armyNavyStatus.message}
+            {armyNavyLocked
+              ? "🔒 Army–Navy tiebreaker locked"
+              : `🟢 Army–Navy editable until ${ARMY_NAVY_DEADLINE_LABEL}`}
           </p>
 
           <div className="sd-grid sd-grid--2">
@@ -939,10 +1085,11 @@ export default function TeamSelection() {
           </Button>
         )}
 
-        {!teamsEditable && (
+        {!teamsEditable &&
+          !allSelectionsFinalMessage && (
           <p className="sd-text sd-text--muted">
-            {isFlagship && flagshipPicksLocked
-              ? "Full season picks are locked until the team lock window opens or an admin unlocks picks."
+            {conferenceLocked
+              ? conferenceLockMessage
               : "Picks are read-only until the team lock window opens."}
           </p>
         )}
@@ -971,10 +1118,14 @@ export default function TeamSelection() {
 
             try {
               const tiebreakerLocked =
-                !isArmyNavyEditable(
-                  mode,
-                  new Date(),
-                  armyNavyLockedSetting
+                isArmyNavyPicksLocked(
+                  memberData,
+                  {
+                    mode,
+                    now: new Date(),
+                    systemArmyNavyLocked:
+                      armyNavyLockedSetting,
+                  }
                 );
 
               setShowPickConfirmation(

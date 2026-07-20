@@ -9,8 +9,8 @@ import {
   getFlagshipOnboardingStatus,
 } from "./flagshipLeague";
 import {
-  isArmyNavyEditable,
-} from "./rosterWindows";
+  isArmyNavyPicksLocked,
+} from "./pickLocks";
 import {
   loadPendingChampionshipSubmission,
 } from "./championshipPrizesPending";
@@ -69,9 +69,12 @@ export async function resolvePendingChampionshipSubmission(
   }
 
   const tiebreakerLocked =
-    !isArmyNavyEditable(
-      mode,
-      new Date()
+    isArmyNavyPicksLocked(
+      memberData,
+      {
+        mode,
+        isFlagship: true,
+      }
     );
 
   return {

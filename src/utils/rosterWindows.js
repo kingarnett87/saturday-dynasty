@@ -709,7 +709,7 @@ export function getArmyNavyStatusMessage(
     return {
       editable: true,
       message:
-        "🟢 Army/Navy Editable",
+        "🟢 Army–Navy editable until August 29 at 12:00 PM ET",
     };
   }
 
@@ -717,14 +717,14 @@ export function getArmyNavyStatusMessage(
     return {
       editable: false,
       message:
-        "🔒 Army/Navy Locked By Administrator",
+        "🔒 Army–Navy tiebreaker locked",
     };
   }
 
   return {
     editable: false,
     message:
-      "🔒 Army/Navy Locked For Season",
+      "🔒 Army–Navy tiebreaker locked for season",
   };
 }
 

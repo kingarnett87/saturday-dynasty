@@ -23,6 +23,7 @@ import {
   LEAGUE_TYPE_SEASON_LONG,
 } from "./leagueTypes";
 import { isBetaMode } from "./systemMode";
+import { lockMemberConferencePicks } from "./pickLocks";
 
 export const FLAGSHIP_LEAGUE_NAME =
   "OFFICIAL FULL SEASON PICK 2026";
@@ -412,7 +413,8 @@ async function syncFlagshipLeagueSettingOptional(
 
 export async function confirmOfficialLeaguePicks(
   uid,
-  leagueId
+  leagueId,
+  { mode = "live" } = {}
 ) {
   if (!uid || !leagueId) {
     return false;
@@ -441,6 +443,15 @@ export async function confirmOfficialLeaguePicks(
       championshipPrizesAcknowledgedAt:
         serverTimestamp(),
     });
+
+    if (!isBetaMode(mode)) {
+      await lockMemberConferencePicks(
+        {
+          leagueId,
+          uid,
+        }
+      );
+    }
 
     const userSnapshot =
       await getDoc(userRef);
@@ -1452,6 +1463,10 @@ export function isFlagshipPicksLocked(
     isAdmin
   ) {
     return false;
+  }
+
+  if (memberData?.picksLocked === true) {
+    return true;
   }
 
   if (

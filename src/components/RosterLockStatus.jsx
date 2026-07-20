@@ -156,7 +156,7 @@ export default function RosterLockStatus() {
       </p>
 
       <p className="sd-text sd-text--muted sd-text--sm">
-        Season kickoff:{" "}
+        Army–Navy tiebreaker editable until{" "}
         {formatETDateTime(getSeasonKickoffDate())}
       </p>
     </div>

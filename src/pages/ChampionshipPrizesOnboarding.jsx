@@ -212,7 +212,10 @@ export default function ChampionshipPrizesOnboarding() {
       return;
     }
 
-    if (!picksEditable) {
+    if (
+      !picksEditable &&
+      !pendingSubmission?.picks
+    ) {
       setError(
         "Team picks are locked for all users. Try again when the lock window opens or an admin unlocks picks."
       );

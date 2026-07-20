@@ -55,3 +55,30 @@ export function isUserLeagueMember(
     isOwnerById
   );
 }
+
+export function getLeagueHomePath(
+  leagueId
+) {
+  return `/league/${leagueId}`;
+}
+
+export function resolveLeagueMemberAction(
+  league,
+  user = {}
+) {
+  const isMember =
+    isUserLeagueMember(
+      league,
+      user
+    );
+
+  return {
+    isMember,
+    buttonLabel: isMember
+      ? "Open League"
+      : "Join League",
+    previewButtonLabel: isMember
+      ? "Open League"
+      : "Join This League",
+  };
+}

@@ -72,6 +72,8 @@ export const SUBSCRIPTION_PLANS = {
     leagueLimit: 3,
     memberLimit: 20,
     canCreateLeagues: true,
+    canCopyInviteLink: true,
+    canNativeShare: true,
     customLeagueLogo: true,
     leagueChat: true,
     features: [
@@ -92,6 +94,8 @@ export const SUBSCRIPTION_PLANS = {
     memberLimit: 50,
     canCreateLeagues: true,
     canSendEmailInvites: true,
+    canCopyInviteLink: true,
+    canNativeShare: true,
     advancedStatistics: true,
     weeklyReports: true,
     features: [
@@ -114,6 +118,8 @@ export const SUBSCRIPTION_PLANS = {
     canCreateLeagues: true,
     canSendEmailInvites: true,
     canSendTextInvites: true,
+    canCopyInviteLink: true,
+    canNativeShare: true,
     canCreatePublicLeague: true,
     featuredChallengeLeague: true,
     prioritySupport: true,
@@ -192,6 +198,11 @@ export function getTierLimits(tier) {
     canSendTextInvites:
       plan.canSendTextInvites ===
       true,
+    canCopyInviteLink:
+      plan.canCopyInviteLink ===
+      true,
+    canNativeShare:
+      plan.canNativeShare === true,
     canCreatePublicLeague:
       plan.canCreatePublicLeague ===
       true,

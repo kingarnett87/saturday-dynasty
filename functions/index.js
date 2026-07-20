@@ -22,8 +22,11 @@ const {
   updatePaymentMethodCore,
 } = require("./squareBilling");
 const {
-  handleSquareWebhook,
-} = require("./squareWebhook");
+  enforcePickLocksCore,
+} = require("./pickLockAutomation");
+const {
+  sendLeagueInvitesCore,
+} = require("./leagueInvites");
 const {
   submitPaidOwnerApplicationCore,
   approveOwnerApplicationCore,
@@ -2053,6 +2056,56 @@ exports.squareWebhook = onRequest(
         )
         .send(error.message);
     }
+  }
+);
+
+exports.sendLeagueInvites = onCall(
+  {
+    secrets: [resendApiKey],
+  },
+  async (request) => {
+    const userId =
+      requireSignedIn(request);
+    process.env.RESEND_API_KEY =
+      resendApiKey.value();
+
+    return sendLeagueInvitesCore(
+      firestore,
+      userId,
+      request.auth.token.email ||
+        "",
+      {
+        leagueId:
+          request.data?.leagueId,
+        emails:
+          request.data?.emails ||
+          [],
+        phoneNumbers:
+          request.data
+            ?.phoneNumbers ||
+          [],
+        personalMessage:
+          request.data
+            ?.personalMessage ||
+          "",
+        joinLink:
+          request.data?.joinLink ||
+          "",
+      }
+    );
+  }
+);
+
+exports.scheduledPickLockEnforcement = onSchedule(
+  {
+    schedule: "*/15 * * * *",
+    timeZone: "America/New_York",
+  },
+  async () => {
+    return enforcePickLocksCore(
+      firestore,
+      new Date()
+    );
   }
 );
 

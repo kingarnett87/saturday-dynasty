@@ -288,6 +288,8 @@ export function getEffectivePlanLimits(
         ),
       canSendEmailInvites: true,
       canSendTextInvites: true,
+      canCopyInviteLink: true,
+      canNativeShare: true,
       canCreatePublicLeague: true,
       customLeagueLogo: true,
       leagueChat: true,
@@ -347,6 +349,64 @@ export function canSendTextInvite(
   return getEffectivePlanLimits(
     user
   ).canSendTextInvites;
+}
+
+export function canCopyInviteLink(
+  user
+) {
+  if (
+    isAdminUser(user) ||
+    isAppBetaMode()
+  ) {
+    return true;
+  }
+
+  return getEffectivePlanLimits(
+    user
+  ).canCopyInviteLink;
+}
+
+export function canNativeShareInvite(
+  user
+) {
+  if (
+    isAdminUser(user) ||
+    isAppBetaMode()
+  ) {
+    return true;
+  }
+
+  return getEffectivePlanLimits(
+    user
+  ).canNativeShare;
+}
+
+export function getInviteFeatureAccess(
+  user
+) {
+  const limits =
+    getEffectivePlanLimits(user);
+
+  return {
+    canCopyCode: hasActiveOwnerSubscription(
+      user
+    ) ||
+      isAdminUser(user) ||
+      isAppBetaMode(),
+    canCopyMessage: hasActiveOwnerSubscription(
+      user
+    ) ||
+      isAdminUser(user) ||
+      isAppBetaMode(),
+    canCopyInviteLink:
+      limits.canCopyInviteLink,
+    canNativeShare:
+      limits.canNativeShare,
+    canSendEmailInvites:
+      limits.canSendEmailInvites,
+    canSendTextInvites:
+      limits.canSendTextInvites,
+  };
 }
 
 export function canRequestUsernameChange(

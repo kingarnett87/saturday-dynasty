@@ -1,11 +1,14 @@
 import { motion } from "framer-motion";
 
+import { Button } from "../ui";
 import OfficialLeagueBadge from "../OfficialLeagueBadge";
 import OfficialLeagueLabel from "../OfficialLeagueLabel";
 import { isOfficialLeague } from "../../utils/officialLeague";
 
 export default function LeagueHeader({
   league,
+  showInvite = false,
+  onInviteMembers = null,
 }) {
   const hideOwner =
     isOfficialLeague(league);
@@ -16,7 +19,7 @@ export default function LeagueHeader({
   const memberLimit =
     hideOwner
       ? null
-      : 75;
+      : league.memberLimit || 75;
 
   return (
     <motion.header
@@ -37,7 +40,7 @@ export default function LeagueHeader({
         <span className="sd-league-header__meta-item">
           👥 {memberCount}
           {memberLimit
-            ? ` / ${memberLimit}`
+            ? ` / ${memberLimit >= 999999 ? "∞" : memberLimit}`
             : ""}{" "}
           members
         </span>
@@ -66,6 +69,18 @@ export default function LeagueHeader({
           </>
         )}
       </div>
+
+      {showInvite && (
+        <div className="sd-league-header__actions">
+          <Button
+            variant="gold"
+            size="sm"
+            onClick={onInviteMembers}
+          >
+            📨 Invite Members
+          </Button>
+        </div>
+      )}
     </motion.header>
   );
 }

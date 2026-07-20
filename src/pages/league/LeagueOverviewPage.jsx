@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 
 import { Button, Card } from "../../components/ui";
@@ -11,50 +10,38 @@ import {
   FLAGSHIP_LEAGUE_DESCRIPTION,
   isFlagshipLeague,
 } from "../../utils/flagshipLeague";
+import { formatMemberCapacity } from "../../utils/inviteMembers";
 
 export default function LeagueOverviewPage() {
-  const { league } = useOutletContext();
-  const [copyMessage, setCopyMessage] =
-    useState("");
+  const {
+    league,
+    isOwner,
+    isAdminView,
+    onInviteMembers,
+  } = useOutletContext();
 
-  const copyLeagueCode = async () => {
-    try {
-      await navigator.clipboard.writeText(
-        league.leagueCode
-      );
-
-      setCopyMessage(
-        "✅ League Code Copied!"
-      );
-
-      setTimeout(() => {
-        setCopyMessage("");
-      }, 3000);
-    } catch (error) {
-      console.error(error);
-    }
-  };
+  const memberCount =
+    league?.members?.length || 0;
+  const memberLimit =
+    league?.memberLimit || 75;
+  const showInvite =
+    isOwner &&
+    !isAdminView &&
+    !isOfficialLeague(league) &&
+    typeof onInviteMembers ===
+      "function";
 
   return (
     <div className="sd-stadium-panel sd-stack sd-stack--lg">
-      <div
-        className="sd-row"
-        style={{
-          justifyContent: "center",
-        }}
-      >
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={copyLeagueCode}
-        >
-          📋 Copy Code
-        </Button>
-      </div>
-
-      {copyMessage && (
-        <div className="sd-alert sd-alert--success">
-          {copyMessage}
+      {showInvite && (
+        <div className="sd-row sd-row--center">
+          <Button
+            variant="gold"
+            size="lg"
+            onClick={onInviteMembers}
+          >
+            📨 Invite Members
+          </Button>
         </div>
       )}
 
@@ -88,19 +75,36 @@ export default function LeagueOverviewPage() {
         <p className="sd-text sd-text--muted">
           Army vs Navy score prediction serves as the season tiebreaker.
         </p>
+        {!isOfficialLeague(league) && (
+          <p className="sd-text sd-text--sm sd-text--muted">
+            {formatMemberCapacity(
+              memberCount,
+              memberLimit
+            )}
+          </p>
+        )}
       </Card>
 
-      <Card title="📨 Invite Players">
-        <p className="sd-text">
-          Share this league code with players:
-        </p>
-        <p className="sd-heading sd-heading--md">
-          {league.leagueCode}
-        </p>
-        <p className="sd-text sd-text--muted sd-text--sm">
-          Players must enter the league code manually to join.
-        </p>
-      </Card>
+      {showInvite && (
+        <Card title="Grow Your League">
+          <p className="sd-text">
+            Invite friends with your league code, share link, email, or text
+            depending on your owner plan.
+          </p>
+          <p className="sd-text sd-text--muted sd-text--sm">
+            League code:{" "}
+            <strong>
+              {league.leagueCode}
+            </strong>
+          </p>
+          <Button
+            variant="secondary"
+            onClick={onInviteMembers}
+          >
+            Open Invite Options
+          </Button>
+        </Card>
+      )}
 
       <Card title="Scoring System">
         <OfficialScoringContent />

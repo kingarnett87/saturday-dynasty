@@ -19,6 +19,23 @@ export function isOnboardingTeamSelectionPath(
   );
 }
 
+export function isLeagueHubPath(pathname) {
+  return /^\/league\/[^/]+(\/.*)?$/.test(
+    pathname
+  );
+}
+
+export function isLeagueDiscoveryPath(
+  pathname
+) {
+  return (
+    pathname === "/leagues" ||
+    pathname === "/join-league" ||
+    pathname === "/public-leagues" ||
+    pathname.startsWith("/join-league?")
+  );
+}
+
 export function resolveOnboardingLeagueId(
   sources = {}
 ) {
@@ -130,6 +147,21 @@ export function isPathAllowedDuringOnboarding(
       }
     );
 
+    return true;
+  }
+
+  if (isLeagueHubPath(pathname)) {
+    console.log(
+      "[ONBOARDING] allowing league hub",
+      { pathname }
+    );
+
+    return true;
+  }
+
+  if (
+    isLeagueDiscoveryPath(pathname)
+  ) {
     return true;
   }
 

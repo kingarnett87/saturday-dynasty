@@ -2,6 +2,11 @@ import { Link, useLocation } from "react-router-dom";
 
 const TABS = [
   {
+    id: "home",
+    label: "🏠 Home",
+    path: "overview",
+  },
+  {
     id: "leaderboard",
     label: "🏆 Leaderboard",
     path: "",

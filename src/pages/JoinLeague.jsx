@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   useNavigate,
   Navigate,
+  useSearchParams,
 } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -17,6 +18,7 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
+import { useAuth } from "../context/AuthContext";
 import PageNav from "../components/PageNav";
 import AppShell from "../components/layout/AppShell";
 import Logo from "../components/common/Logo";
@@ -36,6 +38,11 @@ import {
 import {
   isLeagueSuspended,
 } from "../utils/leagueModeration";
+import {
+  isUserLeagueMember,
+  getLeagueHomePath,
+  resolveLeagueMemberAction,
+} from "../utils/leagueMembership";
 import {
   SUBSCRIPTION_ANALYTICS_EVENTS,
   trackSubscriptionEvent,
@@ -94,8 +101,14 @@ function LeagueMetaItem({
 }
 
 export default function JoinLeague() {
+  const [searchParams] =
+    useSearchParams();
   const [leagueCode, setLeagueCode] =
-    useState("");
+    useState(
+      () =>
+        searchParams.get("code") ||
+        ""
+    );
 
   const [message, setMessage] =
     useState("");
@@ -110,6 +123,22 @@ export default function JoinLeague() {
     useState(false);
 
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const currentUser =
+    user ?? auth.currentUser;
+
+  useEffect(() => {
+    const codeFromUrl =
+      searchParams.get("code");
+
+    if (codeFromUrl) {
+      setLeagueCode(
+        codeFromUrl
+          .trim()
+          .toUpperCase()
+      );
+    }
+  }, [searchParams]);
 
   const isAdmin = isAdminUser(
     auth.currentUser
@@ -187,7 +216,22 @@ export default function JoinLeague() {
   };
 
   const joinLeague = async () => {
-    if (!league) {
+    if (!league || !currentUser) {
+      return;
+    }
+
+    if (
+      isUserLeagueMember(
+        league,
+        {
+          email: currentUser.email,
+          uid: currentUser.uid,
+        }
+      )
+    ) {
+      navigate(
+        getLeagueHomePath(league.id)
+      );
       return;
     }
 
@@ -209,17 +253,6 @@ export default function JoinLeague() {
         return;
       }
 
-      if (
-        league.members?.includes(
-          auth.currentUser.email
-        )
-      ) {
-        setMessage(
-          "You are already a member of this league."
-        );
-        return;
-      }
-
       await updateDoc(
         doc(
           db,
@@ -228,7 +261,7 @@ export default function JoinLeague() {
         ),
         {
           members: arrayUnion(
-            auth.currentUser.email
+            currentUser.email
           ),
         }
       );
@@ -239,14 +272,14 @@ export default function JoinLeague() {
           "leagues",
           league.id,
           "members",
-          auth.currentUser.uid
+          currentUser.uid
         ),
         {
           email:
-            auth.currentUser.email,
+            currentUser.email,
           username:
             await getUsernameForUser(
-              auth.currentUser.uid,
+              currentUser.uid,
               "Player"
             ),
           totalPoints: 0,
@@ -256,7 +289,7 @@ export default function JoinLeague() {
 
       const username =
         await getUsernameForUser(
-          auth.currentUser.uid,
+          currentUser.uid,
           "Player"
         );
 
@@ -274,13 +307,13 @@ export default function JoinLeague() {
       await trackSubscriptionEvent(
         SUBSCRIPTION_ANALYTICS_EVENTS.JOIN_LEAGUE,
         {
-          uid: auth.currentUser.uid,
+          uid: currentUser.uid,
         }
       );
 
       setTimeout(() => {
         navigate(
-          `/league/${league.id}`
+          getLeagueHomePath(league.id)
         );
       }, 1000);
     } catch (error) {
@@ -300,6 +333,32 @@ export default function JoinLeague() {
     formatMemberLimit(
       league?.memberLimit
     );
+
+  const leagueAction =
+    league && currentUser
+      ? resolveLeagueMemberAction(
+          league,
+          {
+            email: currentUser.email,
+            uid: currentUser.uid,
+          }
+        )
+      : {
+          isMember: false,
+          buttonLabel: "Join League",
+          previewButtonLabel:
+            "Join This League",
+        };
+
+  const openLeague = () => {
+    if (!league) {
+      return;
+    }
+
+    navigate(
+      getLeagueHomePath(league.id)
+    );
+  };
 
   return (
     <AppShell className="sd-page--narrow sd-join-page">
@@ -424,10 +483,17 @@ export default function JoinLeague() {
               <Card
                 className="sd-join-preview-card sd-card--gold"
                 badge={
-                  <Badge variant="navy">
-                    {memberCount}/
-                    {memberLimit}
-                  </Badge>
+                  <>
+                    {leagueAction.isMember && (
+                      <Badge variant="green">
+                        ✓ Member
+                      </Badge>
+                    )}
+                    <Badge variant="navy">
+                      {memberCount}/
+                      {memberLimit}
+                    </Badge>
+                  </>
                 }
               >
                 <div className="sd-join-preview__header">
@@ -508,19 +574,31 @@ export default function JoinLeague() {
                 )}
 
                 <Button
-                  variant="gold"
+                  variant={
+                    leagueAction.isMember
+                      ? "secondary"
+                      : "gold"
+                  }
                   size="lg"
-                  onClick={joinLeague}
-                  disabled={joining}
+                  onClick={
+                    leagueAction.isMember
+                      ? openLeague
+                      : joinLeague
+                  }
+                  disabled={
+                    joining &&
+                    !leagueAction.isMember
+                  }
                   style={{
                     width: "100%",
                     marginTop:
                       "var(--sd-space-lg)",
                   }}
                 >
-                  {joining
+                  {joining &&
+                  !leagueAction.isMember
                     ? "Joining..."
-                    : "Join This League"}
+                    : leagueAction.previewButtonLabel}
                 </Button>
               </Card>
             </motion.div>

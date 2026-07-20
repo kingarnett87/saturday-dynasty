@@ -3186,6 +3186,12 @@
   opacity: 0.5;
 }
 
+.sd-league-header__actions {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--sd-space-md);
+}
+
 .sd-league-nav {
   position: sticky;
   top: 0;
@@ -6639,4 +6645,109 @@
   margin-bottom: var(--sd-space-md);
   text-align: center;
   font-weight: 600;
+}
+
+.sd-invite-modal {
+  max-width: 680px;
+  width: calc(100% - 1.5rem);
+}
+
+.sd-invite-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sd-space-lg);
+  max-height: min(72vh, 720px);
+  overflow-y: auto;
+}
+
+.sd-invite-feature {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sd-space-sm);
+  padding: var(--sd-space-md);
+  border: 1px solid var(--sd-border);
+  border-radius: var(--sd-radius-md);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.sd-invite-feature--locked {
+  opacity: 0.92;
+}
+
+.sd-invite-feature__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sd-space-sm);
+}
+
+.sd-invite-feature__title {
+  margin: 0;
+  font-size: var(--sd-text-md);
+}
+
+.sd-invite-feature__locked {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sd-space-sm);
+}
+
+.sd-invite-code {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sd-space-sm);
+}
+
+.sd-invite-code__value {
+  display: block;
+  padding: var(--sd-space-sm) var(--sd-space-md);
+  border-radius: var(--sd-radius-sm);
+  background: rgba(0, 0, 0, 0.25);
+  font-family: var(--sd-font-mono, monospace);
+  font-size: clamp(1rem, 3vw, 1.35rem);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-align: center;
+  word-break: break-all;
+}
+
+.sd-invite-code__value--link {
+  font-size: var(--sd-text-sm);
+  font-weight: 600;
+  letter-spacing: normal;
+  text-align: left;
+}
+
+.sd-textarea,
+.sd-invite-message-preview {
+  width: 100%;
+  min-height: 6rem;
+  padding: var(--sd-space-sm) var(--sd-space-md);
+  border: 1px solid var(--sd-border);
+  border-radius: var(--sd-radius-sm);
+  background: rgba(0, 0, 0, 0.2);
+  color: var(--sd-white);
+  font: inherit;
+  resize: vertical;
+}
+
+.sd-textarea:focus,
+.sd-invite-message-preview:focus {
+  outline: 2px solid var(--sd-accent);
+  outline-offset: 1px;
+}
+
+@media (max-width: 640px) {
+  .sd-invite-modal {
+    width: calc(100% - 1rem);
+    max-height: calc(100vh - 1rem);
+  }
+
+  .sd-invite-modal__body {
+    max-height: calc(100vh - 8rem);
+  }
+
+  .sd-invite-code__value--link {
+    font-size: var(--sd-text-xs);
+  }
 }

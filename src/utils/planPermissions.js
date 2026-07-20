@@ -21,7 +21,10 @@ import {
   canCreatePublicLeague as canCreatePublicLeagueBySubscription,
   canSendEmailInvite as canSendEmailInviteBySubscription,
   canSendTextInvite as canSendTextInviteBySubscription,
+  canCopyInviteLink as canCopyInviteLinkBySubscription,
+  canNativeShareInvite as canNativeShareInviteBySubscription,
   getEffectivePlanLimits,
+  getInviteFeatureAccess,
   hasActiveOwnerSubscription,
   isAppBetaMode,
 } from "./subscriptionAccess";
@@ -183,6 +186,26 @@ export function canSendTextInvite(user) {
   );
 }
 
+export function canCopyInviteLink(user) {
+  return canCopyInviteLinkBySubscription(
+    user
+  );
+}
+
+export function canNativeShareInvite(user) {
+  return canNativeShareInviteBySubscription(
+    user
+  );
+}
+
+export {
+  getInviteFeatureAccess,
+  getEffectivePlanLimits,
+  hasActiveOwnerSubscription,
+  isAppBetaMode,
+  shouldShowPaywalls,
+} from "./subscriptionAccess";
+
 export function isApprovedOwner(user) {
   if (isAdminUser(user)) {
     return true;
@@ -196,10 +219,3 @@ export function isApprovedOwner(user) {
     user
   );
 }
-
-export {
-  getEffectivePlanLimits,
-  hasActiveOwnerSubscription,
-  isAppBetaMode,
-  shouldShowPaywalls,
-} from "./subscriptionAccess";

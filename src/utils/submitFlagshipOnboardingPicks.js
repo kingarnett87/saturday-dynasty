@@ -1,5 +1,6 @@
 import {
   doc,
+  getDoc,
   setDoc,
   serverTimestamp,
 } from "firebase/firestore";
@@ -11,6 +12,11 @@ import {
 } from "./leagueActivity";
 import { hasCompleteTeamPicks } from "./leagueTypes";
 import {
+  buildConferenceLockFields,
+  isArmyNavyPicksLocked,
+  isConferencePicksLocked,
+} from "./pickLocks";
+import {
   confirmOfficialLeaguePicks,
   ensureOfficialLeagueMembership,
 } from "./flagshipLeague";
@@ -21,7 +27,7 @@ export async function submitFlagshipOnboardingPicks({
   uid,
   email,
   picks,
-  tiebreakerLocked = false,
+  tiebreakerLocked: tiebreakerLockedInput = false,
   mode = "beta",
 }) {
   if (
@@ -49,6 +55,44 @@ export async function submitFlagshipOnboardingPicks({
     email,
   });
 
+  const memberRef = doc(
+    db,
+    "leagues",
+    leagueId,
+    "members",
+    uid
+  );
+
+  const existingMember =
+    await getDoc(memberRef);
+  const existingData =
+    existingMember.exists()
+      ? existingMember.data()
+      : {};
+
+  const pickLockOptions = {
+    mode,
+    isFlagship: true,
+  };
+
+  if (
+    isConferencePicksLocked(
+      existingData,
+      pickLockOptions
+    )
+  ) {
+    throw new Error(
+      "Full Season conference selections are locked and cannot be changed."
+    );
+  }
+
+  const armyNavyLocked =
+    tiebreakerLockedInput === true ||
+    isArmyNavyPicksLocked(
+      existingData,
+      pickLockOptions
+    );
+
   const payload = {
     email,
     secTeam: picks.secTeam,
@@ -56,17 +100,19 @@ export async function submitFlagshipOnboardingPicks({
     accTeam: picks.accTeam,
     big12Team: picks.big12Team,
     g5Team: picks.g5Team,
-    teamsLocked: false,
-    canEditTeams: true,
   };
 
   if (!isBetaMode(mode)) {
-    payload.teamsLocked = true;
-    payload.canEditTeams = false;
-    payload.fullSeasonAcknowledged = true;
+    Object.assign(
+      payload,
+      buildConferenceLockFields()
+    );
+  } else {
+    payload.teamsLocked = false;
+    payload.canEditTeams = true;
   }
 
-  if (!tiebreakerLocked) {
+  if (!armyNavyLocked) {
     payload.armyScore = Number(
       picks.armyScore
     );
@@ -75,6 +121,22 @@ export async function submitFlagshipOnboardingPicks({
     );
     payload.predictionTimestamp =
       serverTimestamp();
+  } else if (
+    tiebreakerLockedInput !== true &&
+    isArmyNavyPicksLocked(
+      existingData,
+      pickLockOptions
+    ) &&
+    (
+      Number(picks.armyScore) !==
+        existingData.armyScore ||
+      Number(picks.navyScore) !==
+        existingData.navyScore
+    )
+  ) {
+    throw new Error(
+      "Army–Navy tiebreaker predictions are locked and cannot be changed."
+    );
   }
 
   try {
@@ -115,7 +177,7 @@ export async function submitFlagshipOnboardingPicks({
       : "Locked full season team selections"
   );
 
-  if (!tiebreakerLocked) {
+  if (!armyNavyLocked) {
     await addLeagueActivity(
       leagueId,
       "army_navy_updated",
@@ -126,7 +188,8 @@ export async function submitFlagshipOnboardingPicks({
 
   await confirmOfficialLeaguePicks(
     uid,
-    leagueId
+    leagueId,
+    { mode }
   );
 
   return true;

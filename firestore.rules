@@ -84,6 +84,53 @@ service cloud.firestore {
         && request.auth.uid == memberId;
     }
 
+    function rosterPickOverrideLocked() {
+      return !isBetaMode()
+        && exists(systemSettingsPath())
+        && get(systemSettingsPath()).data.get('rosterPickOverride', 'auto') == 'locked';
+    }
+
+    function systemArmyNavyLocked() {
+      return exists(systemSettingsPath())
+        && get(systemSettingsPath()).data.get('armyNavyLocked', false) == true;
+    }
+
+    function conferencePicksAreLocked() {
+      return resource.data.get('picksLocked', false) == true
+        || resource.data.get('teamsLocked', false) == true
+        || resource.data.get('canEditTeams', true) == false
+        || rosterPickOverrideLocked();
+    }
+
+    function armyNavyKickoffReached() {
+      return !isBetaMode()
+        && request.time >= timestamp.date(2026, 8, 29, 16, 0, 0);
+    }
+
+    function armyNavyPicksAreLocked() {
+      return resource.data.get('armyNavyLocked', false) == true
+        || (!isBetaMode() && systemArmyNavyLocked())
+        || armyNavyKickoffReached();
+    }
+
+    function conferencePickFieldsUnchanged() {
+      return request.resource.data.get('secTeam', '') == resource.data.get('secTeam', '')
+        && request.resource.data.get('bigTenTeam', '') == resource.data.get('bigTenTeam', '')
+        && request.resource.data.get('accTeam', '') == resource.data.get('accTeam', '')
+        && request.resource.data.get('big12Team', '') == resource.data.get('big12Team', '')
+        && request.resource.data.get('g5Team', '') == resource.data.get('g5Team', '');
+    }
+
+    function armyNavyFieldsUnchanged() {
+      return request.resource.data.get('armyScore', null) == resource.data.get('armyScore', null)
+        && request.resource.data.get('navyScore', null) == resource.data.get('navyScore', null);
+    }
+
+    function memberPickUpdateAllowed() {
+      return (!conferencePicksAreLocked() || conferencePickFieldsUnchanged())
+        && (!armyNavyPicksAreLocked() || armyNavyFieldsUnchanged());
+    }
+
     function canWriteOwnFlagshipMember(
       leagueId,
       memberId
@@ -138,6 +185,7 @@ service cloud.firestore {
           authEmail() in data.get('members', [])
           || authEmail() == data.get('owner', '')
           || request.auth.uid == data.get('ownerId', '')
+          || exists(/databases/$(database)/documents/leagues/$(leagueId)/members/$(request.auth.uid))
         );
     }
 
@@ -349,12 +397,14 @@ service cloud.firestore {
             && isLeagueMember(leagueId)
             && request.resource.data.get('totalPoints', 0)
                == resource.data.get('totalPoints', 0)
+            && memberPickUpdateAllowed()
           )
           || (
             canOnboardFlagshipMember(leagueId, memberId)
             && isLeagueMember(leagueId)
             && request.resource.data.get('totalPoints', 0)
                == resource.data.get('totalPoints', 0)
+            && memberPickUpdateAllowed()
           )
           || (
             canWriteOwnFlagshipMember(
@@ -363,6 +413,7 @@ service cloud.firestore {
             )
             && request.resource.data.get('totalPoints', 0)
                == resource.data.get('totalPoints', 0)
+            && memberPickUpdateAllowed()
           )
         );
       }

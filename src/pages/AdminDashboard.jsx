@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { onAuthStateChanged } from "firebase/auth";
+import { serverTimestamp } from "firebase/firestore";
 
 import {
   auth,
@@ -332,6 +333,11 @@ export default function AdminDashboard() {
       armyNavyLocked:
         requestedValue,
     };
+
+    if (requestedValue) {
+      payload.armyNavyLockedAt =
+        serverTimestamp();
+    }
 
     console.log(
       "[ARMY NAVY] current value",

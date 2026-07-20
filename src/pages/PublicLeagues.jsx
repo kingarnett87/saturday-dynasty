@@ -14,6 +14,7 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
+import { useAuth } from "../context/AuthContext";
 import PageNav from "../components/PageNav";
 import AppShell from "../components/layout/AppShell";
 import Logo from "../components/common/Logo";
@@ -29,9 +30,17 @@ import {
 import {
   isLeagueActive,
 } from "../utils/leagueNameUniqueness";
+import {
+  getLeagueHomePath,
+  isUserLeagueMember,
+  resolveLeagueMemberAction,
+} from "../utils/leagueMembership";
 
 export default function PublicLeagues() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const currentUser =
+    user ?? auth.currentUser;
 
   const [leagues, setLeagues] =
     useState([]);
@@ -102,6 +111,25 @@ export default function PublicLeagues() {
   const joinLeague = async (
     league
   ) => {
+    if (!currentUser) {
+      return;
+    }
+
+    if (
+      isUserLeagueMember(
+        league,
+        {
+          email: currentUser.email,
+          uid: currentUser.uid,
+        }
+      )
+    ) {
+      navigate(
+        getLeagueHomePath(league.id)
+      );
+      return;
+    }
+
     try {
       const memberCount =
         league.members?.length || 0;
@@ -118,17 +146,6 @@ export default function PublicLeagues() {
         return;
       }
 
-      if (
-        league.members?.includes(
-          auth.currentUser.email
-        )
-      ) {
-        setMessage(
-          "You are already a member of this league."
-        );
-        return;
-      }
-
       await updateDoc(
         doc(
           db,
@@ -137,8 +154,7 @@ export default function PublicLeagues() {
         ),
         {
           members: arrayUnion(
-            auth.currentUser
-              .email
+            currentUser.email
           ),
         }
       );
@@ -149,14 +165,14 @@ export default function PublicLeagues() {
           "leagues",
           league.id,
           "members",
-          auth.currentUser.uid
+          currentUser.uid
         ),
         {
           email:
-            auth.currentUser.email,
+            currentUser.email,
           username:
             await getUsernameForUser(
-              auth.currentUser.uid,
+              currentUser.uid,
               "Player"
             ),
           totalPoints: 0,
@@ -166,7 +182,7 @@ export default function PublicLeagues() {
 
       const username =
         await getUsernameForUser(
-          auth.currentUser.uid,
+          currentUser.uid,
           "Player"
         );
 
@@ -183,7 +199,7 @@ export default function PublicLeagues() {
 
       setTimeout(() => {
         navigate(
-          `/league/${league.id}`
+          getLeagueHomePath(league.id)
         );
       }, 1000);
     } catch (error) {
@@ -230,7 +246,18 @@ export default function PublicLeagues() {
         )}
 
       <div className="sd-stack">
-        {leagues.map((league, index) => (
+        {leagues.map((league, index) => {
+          const leagueAction =
+            resolveLeagueMemberAction(
+              league,
+              {
+                email:
+                  currentUser?.email,
+                uid: currentUser?.uid,
+              }
+            );
+
+          return (
           <motion.div
             key={league.id}
             className="sd-league-tile"
@@ -249,13 +276,20 @@ export default function PublicLeagues() {
                   </>
                 )}
               </h2>
-              <Badge variant="navy">
-                {league.members?.length || 0}
-                /
-                {league.memberLimit === 999999
-                  ? "∞"
-                  : league.memberLimit}
-              </Badge>
+              <div className="sd-row">
+                {leagueAction.isMember && (
+                  <Badge variant="green">
+                    ✓ Member
+                  </Badge>
+                )}
+                <Badge variant="navy">
+                  {league.members?.length || 0}
+                  /
+                  {league.memberLimit === 999999
+                    ? "∞"
+                    : league.memberLimit}
+                </Badge>
+              </div>
             </div>
 
             <p className="sd-league-tile__meta">
@@ -271,16 +305,21 @@ export default function PublicLeagues() {
             </p>
 
             <Button
-              variant="gold"
+              variant={
+                leagueAction.isMember
+                  ? "secondary"
+                  : "gold"
+              }
               onClick={() =>
                 joinLeague(league)
               }
               style={{ marginTop: "var(--sd-space-md)" }}
             >
-              Join League
+              {leagueAction.buttonLabel}
             </Button>
           </motion.div>
-        ))}
+          );
+        })}
       </div>
 
       {message && (
