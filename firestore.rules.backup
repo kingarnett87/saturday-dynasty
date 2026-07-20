@@ -1,0 +1,356 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================
+    // Helper functions
+    // =========================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function authEmail() {
+      return request.auth.token.email;
+    }
+
+    // MVP: mirrors client-side admin check.
+    // Production: use request.auth.token.admin == true
+    function isAdmin() {
+      return isSignedIn()
+        && authEmail() == 'kingarnett87@gmail.com';
+    }
+
+    function userPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function userExists() {
+      return exists(userPath());
+    }
+
+    function userData() {
+      return get(userPath()).data;
+    }
+
+    function isApprovedOwner() {
+      return isSignedIn()
+        && userExists()
+        && userData().isLeagueOwner == true
+        && userData().ownerStatus == 'Approved';
+    }
+
+    function canCreateLeague() {
+      return isAdmin() || isApprovedOwner();
+    }
+
+    function leaguePath(leagueId) {
+      return /databases/$(database)/documents/leagues/$(leagueId);
+    }
+
+    function leagueExists(leagueId) {
+      return exists(leaguePath(leagueId));
+    }
+
+    function leagueData(leagueId) {
+      return get(leaguePath(leagueId)).data;
+    }
+
+    function isLeagueMember(leagueId) {
+      return isSignedIn()
+        && leagueExists(leagueId)
+        && authEmail() in leagueData(leagueId).members;
+    }
+
+    function isLeagueOwner(leagueId) {
+      return isSignedIn()
+        && leagueExists(leagueId)
+        && authEmail() == leagueData(leagueId).owner;
+    }
+
+    // =========================
+    // users
+    // =========================
+
+    match /users/{userId} {
+      // Signed-in reads (dashboard, profile, standings, admin tools).
+      // Unauthenticated reads enable pre-registration username uniqueness
+      // queries in Register.jsx (where username == value).
+      // MVP only — prefer a Cloud Function for username checks in production.
+      allow read: if isSignedIn()
+        || request.auth == null;
+
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.email == authEmail()
+        && request.resource.data.isLeagueOwner == false
+        && request.resource.data.ownerStatus == 'None'
+        && request.resource.data.ownerPlan == 'None';
+
+      allow update: if isSignedIn() && (
+        isAdmin()
+        || (
+          request.auth.uid == userId
+          && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly(['username', 'city', 'state'])
+        )
+      );
+
+      allow delete: if false;
+    }
+
+    // =========================
+    // leagues
+    // =========================
+
+    match /leagues/{leagueId} {
+      allow read: if isSignedIn();
+
+      allow create: if canCreateLeague()
+        && request.resource.data.owner == authEmail()
+        && authEmail() in request.resource.data.members;
+
+      allow update: if isSignedIn() && (
+        isAdmin()
+        || (
+          isLeagueOwner(leagueId)
+          && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly(['leagueName'])
+        )
+        || isJoiningLeague()
+      );
+
+      // League deletion workflow (AdminDashboard approveDeleteRequest)
+      allow delete: if isAdmin();
+
+      function isJoiningLeague() {
+        let prevMembers = resource.data.get('members', []);
+        let nextMembers = request.resource.data.get('members', []);
+
+        return request.resource.data.diff(resource.data)
+                 .affectedKeys()
+                 .hasOnly(['members'])
+          && authEmail() in nextMembers
+          && !(authEmail() in prevMembers)
+          && nextMembers.size() == prevMembers.size() + 1
+          && nextMembers.hasAll(prevMembers);
+      }
+
+      // =========================
+      // leagues/{leagueId}/members
+      // =========================
+
+      match /members/{memberId} {
+        // Admin score processing, member sync repair, league deletion
+        allow read: if isSignedIn()
+          && (isLeagueMember(leagueId) || isAdmin());
+
+        allow create: if isSignedIn() && (
+          isAdmin()
+          || (
+            request.auth.uid == memberId
+            && isLeagueMember(leagueId)
+            && request.resource.data.email == authEmail()
+            && request.resource.data.get('totalPoints', 0) == 0
+          )
+        );
+
+        allow update: if isSignedIn() && (
+          isAdmin()
+          || (
+            request.auth.uid == memberId
+            && isLeagueMember(leagueId)
+            && request.resource.data.get('totalPoints', 0)
+               == resource.data.get('totalPoints', 0)
+          )
+        );
+
+        // League deletion workflow
+        allow delete: if isAdmin();
+      }
+
+      // =========================
+      // leagues/{leagueId}/announcements
+      // =========================
+
+      match /announcements/{announcementId} {
+        allow read: if isSignedIn()
+          && (isLeagueMember(leagueId) || isAdmin());
+
+        allow create: if isSignedIn()
+          && isLeagueOwner(leagueId)
+          && request.resource.data.createdBy == authEmail();
+
+        allow update: if false;
+
+        // League deletion workflow
+        allow delete: if isAdmin();
+      }
+
+      // =========================
+      // leagues/{leagueId}/activity
+      // =========================
+
+      match /activity/{activityId} {
+        allow read: if isSignedIn()
+          && (isLeagueMember(leagueId) || isAdmin());
+
+        allow create: if isSignedIn() && (
+          isAdmin()
+          || isLeagueMember(leagueId)
+          || isLeagueOwner(leagueId)
+        );
+
+        allow update: if false;
+
+        // League deletion workflow
+        allow delete: if isAdmin();
+      }
+
+      // =========================
+      // leagues/{leagueId}/weeklyMVPs
+      // =========================
+
+      match /weeklyMVPs/{weekId} {
+        allow read: if isSignedIn()
+          && (isLeagueMember(leagueId) || isAdmin());
+
+        allow create, update, delete: if isAdmin();
+      }
+
+      // =========================
+      // leagues/{leagueId}/records
+      // =========================
+
+      match /records/{recordId} {
+        allow read: if isSignedIn()
+          && (isLeagueMember(leagueId) || isAdmin());
+
+        allow create, update, delete: if isAdmin();
+      }
+    }
+
+    // =========================
+    // teamScores (source of truth)
+    // =========================
+
+    match /teamScores/{scoreId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // =========================
+    // weeklyScores (derived from teamScores)
+    // =========================
+
+    match /weeklyScores/{scoreId} {
+      allow read: if isSignedIn()
+        && (isAdmin() || resource.data.userId == request.auth.uid);
+
+      // WeeklyScores generation + league deletion cleanup
+      allow create, update, delete: if isAdmin();
+    }
+
+    // =========================
+    // ownerApplications
+    // =========================
+
+    match /ownerApplications/{applicationId} {
+      allow read: if isSignedIn() && (
+        isAdmin()
+        || resource.data.email == authEmail()
+      );
+
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.email == authEmail()
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.applicationType in [
+          'Basic', 'Premium', 'Pro', 'Elite'
+        ];
+
+      // Owner approval workflow (approve / reject)
+      allow update: if isAdmin();
+
+      allow delete: if false;
+    }
+
+    // =========================
+    // ownerUpgradeRequests
+    // =========================
+
+    match /ownerUpgradeRequests/{requestId} {
+      allow read: if isSignedIn() && (
+        isAdmin()
+        || resource.data.uid == request.auth.uid
+      );
+
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == authEmail()
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.currentPlan is string
+        && request.resource.data.requestedPlan in [
+          'Basic', 'Premium', 'Pro', 'Elite'
+        ];
+
+      allow update: if isAdmin();
+
+      allow delete: if false;
+    }
+
+    // =========================
+    // deleteRequests
+    // =========================
+
+    match /deleteRequests/{requestId} {
+      allow read: if isSignedIn() && (
+        isAdmin()
+        || resource.data.ownerEmail == authEmail()
+      );
+
+      allow create: if isSignedIn()
+        && request.resource.data.ownerEmail == authEmail()
+        && request.resource.data.status == 'Pending';
+
+      // League deletion workflow (Completed + deletedAt)
+      allow update: if isAdmin();
+
+      allow delete: if false;
+    }
+
+    // =========================
+    // settings (system config)
+    // =========================
+
+    match /settings/{docId} {
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // =========================
+    // feedback
+    // =========================
+
+    match /feedback/{feedbackId} {
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == authEmail()
+        && request.resource.data.category in [
+          'Bug',
+          'Feature Request',
+          'Confusing',
+          'General Feedback'
+        ]
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.get('reviewed', false) == false;
+
+      allow read, update, delete: if isAdmin();
+    }
+  }
+}

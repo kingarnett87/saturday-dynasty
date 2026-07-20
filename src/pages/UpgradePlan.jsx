@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
+import { useAuth } from "../context/AuthContext";
 import PageNav from "../components/PageNav";
 import AppShell from "../components/layout/AppShell";
 import AppLoading from "../components/common/AppLoading";
@@ -191,6 +192,7 @@ function getDefaultSelectedPlan({
 
 export default function UpgradePlan() {
   const navigate = useNavigate();
+  const { refreshUserDoc } = useAuth();
   const { isBetaMode } =
     useAppBetaMode();
 
@@ -311,14 +313,18 @@ export default function UpgradePlan() {
           await tokenizePayment();
       }
 
-      await requestOwnerPlanUpgrade(
+      const result =
+        await requestOwnerPlanUpgrade(
         selectedPlan,
         sourceId
       );
 
+      await refreshUserDoc();
+      await loadUser();
+
       setMessage(
-        paymentRequired
-          ? `Upgrade request submitted for ${selectedPlan}. Your upgrade balance of ${formatAmountDue(amountDueCents)} was received and is pending admin approval.`
+        result?.subscriptionActivated
+          ? `Your ${selectedPlan} plan is now active.`
           : `Upgrade request submitted for ${selectedPlan}. An admin will review it soon.`
       );
     } catch (error) {

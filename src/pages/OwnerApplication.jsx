@@ -16,6 +16,7 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
+import { useAuth } from "../context/AuthContext";
 import PageNav from "../components/PageNav";
 import OwnerPlanPricingCards from "../components/owner/OwnerPlanPricingCards";
 import SquarePaymentForm from "../components/subscription/SquarePaymentForm";
@@ -132,6 +133,7 @@ function resolveInitialApplicationType(
 
 export default function OwnerApplication() {
   const location = useLocation();
+  const { refreshUserDoc } = useAuth();
   const { isBetaMode } =
     useAppBetaMode();
   const paymentRequired =
@@ -466,7 +468,8 @@ export default function OwnerApplication() {
           await tokenizePayment();
       }
 
-      await submitPaidOwnerApplication({
+      const result =
+        await submitPaidOwnerApplication({
         sourceId,
         applicationData: {
           email: email.trim(),
@@ -501,8 +504,13 @@ export default function OwnerApplication() {
         },
       });
 
+      await refreshUserDoc();
+      await loadUserProfile();
+
       setMessage(
-        "Your Owner Application has been submitted for review. Payment has been received and is being held pending approval."
+        result?.subscriptionActivated
+          ? "Payment received. Your owner plan is now active. Visit your profile to manage your membership."
+          : "Your Owner Application has been submitted for review. An admin will review it soon."
       );
 
       setLeagueName("");

@@ -10,7 +10,7 @@ const {
   getOrCreateSquareCustomer,
 } = require("./squareBilling");
 const {
-  buildSubscriptionUserPatch,
+  buildImmediateSubscriptionActivationPatch,
 } = require("./subscriptionPlans");
 const {
   SUBSCRIPTION_ANALYTICS_EVENTS,
@@ -281,6 +281,19 @@ async function submitPaidOwnerApplicationCore(
       paymentResult.squareCustomerId;
   }
 
+  const paidViaSquare =
+    amountDueCents > 0 &&
+    !betaMode &&
+    Boolean(squarePaymentId);
+  const applicationStatus =
+    paidViaSquare
+      ? "approved"
+      : "pending_review";
+  const reviewStatus =
+    paidViaSquare
+      ? "Approved"
+      : "Pending";
+
   const applicationRef =
     await firestore
       .collection(
@@ -307,12 +320,16 @@ async function submitPaidOwnerApplicationCore(
         squarePaymentId,
         squareCustomerId,
         paymentStatus: "paid",
-        applicationStatus:
-          "pending_review",
-        status: "Pending",
+        applicationStatus,
+        status: reviewStatus,
         submittedAt:
           FieldValue.serverTimestamp(),
-        reviewedAt: null,
+        reviewedAt: paidViaSquare
+          ? FieldValue.serverTimestamp()
+          : null,
+        reviewedBy: paidViaSquare
+          ? "square_payment"
+          : null,
         refundDate: null,
         fullName:
           normalized.fullName || "",
@@ -350,37 +367,75 @@ async function submitPaidOwnerApplicationCore(
           "",
       });
 
-  if (squareCustomerId) {
+  if (paidViaSquare) {
+    const userPatch =
+      buildImmediateSubscriptionActivationPatch(
+        normalized.requestedTier,
+        {
+          squareCustomerId,
+        }
+      );
+
+    await userRef.update(userPatch);
+
+    await trackSubscriptionEvent(
+      firestore,
+      SUBSCRIPTION_ANALYTICS_EVENTS.SUBSCRIPTION_STARTED,
+      {
+        userId,
+        subscriptionTier:
+          normalized.requestedTier,
+      }
+    );
+
+    try {
+      await sendOwnerApplicationApprovedEmail(
+        {
+          email:
+            normalized.email ||
+            userData.email,
+          requestedTier:
+            normalized.applicationType,
+        }
+      );
+    } catch (emailError) {
+      console.error(
+        "owner application approved email failed",
+        emailError
+      );
+    }
+  } else if (squareCustomerId) {
     await userRef.set(
       { squareCustomerId },
       { merge: true }
     );
-  }
 
-  try {
-    await sendOwnerApplicationSubmittedEmail(
-      {
-        email:
-          normalized.email ||
-          userData.email,
-        requestedTier:
-          normalized.applicationType,
-        amountPaid: amountDueCents,
-      }
-    );
-  } catch (emailError) {
-    console.error(
-      "owner application submitted email failed",
-      emailError
-    );
+    try {
+      await sendOwnerApplicationSubmittedEmail(
+        {
+          email:
+            normalized.email ||
+            userData.email,
+          requestedTier:
+            normalized.applicationType,
+          amountPaid: amountDueCents,
+        }
+      );
+    } catch (emailError) {
+      console.error(
+        "owner application submitted email failed",
+        emailError
+      );
+    }
   }
 
   return {
     applicationId: applicationRef.id,
     amountPaid: amountDueCents,
     paymentStatus: "paid",
-    applicationStatus:
-      "pending_review",
+    applicationStatus,
+    subscriptionActivated:
+      paidViaSquare,
   };
 }
 
@@ -413,6 +468,16 @@ async function approveOwnerApplicationCore(
   }
 
   if (
+    application.applicationStatus ===
+    "approved"
+  ) {
+    return {
+      applicationId,
+      applicationStatus: "approved",
+    };
+  }
+
+  if (
     application.applicationStatus !==
     "pending_review"
   ) {
@@ -428,25 +493,13 @@ async function approveOwnerApplicationCore(
       application.applicationType
     );
 
-  const startDate = new Date();
-  const endDate = new Date(startDate);
-  endDate.setFullYear(
-    endDate.getFullYear() + 1
-  );
-
   const userPatch =
-    buildSubscriptionUserPatch(
+    buildImmediateSubscriptionActivationPatch(
       tier,
       {
         squareCustomerId:
           application.squareCustomerId ||
           "",
-        squareSubscriptionId: "",
-        subscriptionStartDate:
-          startDate,
-        subscriptionEndDate:
-          endDate,
-        subscriptionStatus: "active",
       }
     );
 
@@ -731,6 +784,15 @@ async function submitPaidOwnerUpgradeCore(
       paymentResult.squareCustomerId;
   }
 
+  const paidViaSquare =
+    amountDueCents > 0 &&
+    !betaMode &&
+    Boolean(squarePaymentId);
+  const requestStatus =
+    paidViaSquare
+      ? "Approved"
+      : "Pending";
+
   const requestRef =
     await firestore
       .collection(
@@ -752,14 +814,42 @@ async function submitPaidOwnerUpgradeCore(
         squarePaymentId,
         squareCustomerId,
         paymentStatus: "paid",
-        status: "Pending",
+        status: requestStatus,
         createdAt:
           FieldValue.serverTimestamp(),
-        reviewedAt: null,
+        reviewedAt: paidViaSquare
+          ? FieldValue.serverTimestamp()
+          : null,
+        reviewedBy: paidViaSquare
+          ? "square_payment"
+          : null,
         refundDate: null,
       });
 
-  if (squareCustomerId) {
+  if (paidViaSquare) {
+    const tier =
+      getRequestedTier(
+        normalizedPlan
+      );
+    const userPatch =
+      buildImmediateSubscriptionActivationPatch(
+        tier,
+        {
+          squareCustomerId,
+        }
+      );
+
+    await userRef.update(userPatch);
+
+    await trackSubscriptionEvent(
+      firestore,
+      SUBSCRIPTION_ANALYTICS_EVENTS.SUBSCRIPTION_STARTED,
+      {
+        userId,
+        subscriptionTier: tier,
+      }
+    );
+  } else if (squareCustomerId) {
     await userRef.set(
       { squareCustomerId },
       { merge: true }
@@ -770,7 +860,9 @@ async function submitPaidOwnerUpgradeCore(
     requestId: requestRef.id,
     amountPaid: amountDueCents,
     paymentStatus: "paid",
-    status: "Pending",
+    status: requestStatus,
+    subscriptionActivated:
+      paidViaSquare,
   };
 }
 
@@ -804,6 +896,13 @@ async function approveOwnerUpgradeCore(
     );
   }
 
+  if (request.status === "Approved") {
+    return {
+      requestId,
+      status: "Approved",
+    };
+  }
+
   if (request.status !== "Pending") {
     throw new HttpsError(
       "failed-precondition",
@@ -816,25 +915,13 @@ async function approveOwnerUpgradeCore(
       request.requestedPlan
     );
 
-  const startDate = new Date();
-  const endDate = new Date(startDate);
-  endDate.setFullYear(
-    endDate.getFullYear() + 1
-  );
-
   const userPatch =
-    buildSubscriptionUserPatch(
+    buildImmediateSubscriptionActivationPatch(
       tier,
       {
         squareCustomerId:
           request.squareCustomerId ||
           "",
-        squareSubscriptionId: "",
-        subscriptionStartDate:
-          startDate,
-        subscriptionEndDate:
-          endDate,
-        subscriptionStatus: "active",
       }
     );
 

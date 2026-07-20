@@ -12,6 +12,7 @@ export function parseSubscriptionEndDate(
   user
 ) {
   const endDate =
+    user?.subscriptionRenewalDate ??
     user?.subscriptionEndDate ??
     user?.subscriptionEnd;
 

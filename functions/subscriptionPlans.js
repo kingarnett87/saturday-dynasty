@@ -1,3 +1,7 @@
+const {
+  FieldValue,
+} = require("firebase-admin/firestore");
+
 const SUBSCRIPTION_TIERS = {
   FREE: "free",
   BASIC: "basic",
@@ -72,6 +76,19 @@ function getPlanVariationId(tier) {
   return process.env[envKey] || "";
 }
 
+function addOneYear(
+  fromDate = new Date()
+) {
+  const renewalDate = new Date(
+    fromDate
+  );
+  renewalDate.setFullYear(
+    renewalDate.getFullYear() + 1
+  );
+
+  return renewalDate;
+}
+
 function buildSubscriptionUserPatch(
   tier,
   {
@@ -79,12 +96,16 @@ function buildSubscriptionUserPatch(
     squareSubscriptionId = "",
     subscriptionStartDate = null,
     subscriptionEndDate = null,
+    subscriptionRenewalDate = null,
     subscriptionStatus = "active",
     foundingOwner = false,
   } = {}
 ) {
   const plan = getSubscriptionPlan(tier);
   const isOwner = tier !== SUBSCRIPTION_TIERS.FREE;
+  const renewalDate =
+    subscriptionRenewalDate ??
+    subscriptionEndDate;
 
   return {
     subscriptionTier: tier,
@@ -95,8 +116,12 @@ function buildSubscriptionUserPatch(
     squareSubscriptionId,
     subscriptionStartDate,
     subscriptionEndDate,
+    subscriptionRenewalDate:
+      renewalDate,
     subscriptionStart: subscriptionStartDate,
-    subscriptionEnd: subscriptionEndDate,
+    subscriptionEnd:
+      subscriptionEndDate ??
+      renewalDate,
     foundingOwner,
     isLeagueOwner: isOwner,
     ownerStatus: isOwner ? "Approved" : "None",
@@ -104,10 +129,39 @@ function buildSubscriptionUserPatch(
   };
 }
 
+function buildImmediateSubscriptionActivationPatch(
+  tier,
+  {
+    squareCustomerId = "",
+    squareSubscriptionId = "",
+    foundingOwner = false,
+  } = {}
+) {
+  const renewalDate = addOneYear();
+
+  return buildSubscriptionUserPatch(
+    tier,
+    {
+      squareCustomerId,
+      squareSubscriptionId,
+      subscriptionStartDate:
+        FieldValue.serverTimestamp(),
+      subscriptionEndDate:
+        renewalDate,
+      subscriptionRenewalDate:
+        renewalDate,
+      subscriptionStatus: "active",
+      foundingOwner,
+    }
+  );
+}
+
 module.exports = {
   SUBSCRIPTION_TIERS,
   SUBSCRIPTION_PLANS,
   getSubscriptionPlan,
   getPlanVariationId,
+  addOneYear,
   buildSubscriptionUserPatch,
+  buildImmediateSubscriptionActivationPatch,
 };

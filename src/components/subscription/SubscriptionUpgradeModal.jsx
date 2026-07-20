@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Button } from "../ui";
+import { useAuth } from "../../context/AuthContext";
 import OwnerPlanPricingCards from "../owner/OwnerPlanPricingCards";
 import SquarePaymentForm from "./SquarePaymentForm";
 import SandboxPaymentBanner from "./SandboxPaymentBanner";
@@ -35,8 +36,10 @@ export default function SubscriptionUpgradeModal({
   onClose,
   userData = null,
   currentPlan = null,
+  onSubscriptionActivated = null,
 }) {
   const navigate = useNavigate();
+  const { refreshUserDoc } = useAuth();
   const { isBetaMode } =
     useAppBetaMode();
 
@@ -172,6 +175,9 @@ export default function SubscriptionUpgradeModal({
             foundingOwner: false,
           }
         );
+
+        await refreshUserDoc();
+        await onSubscriptionActivated?.();
 
         handleClose();
         navigate("/profile");

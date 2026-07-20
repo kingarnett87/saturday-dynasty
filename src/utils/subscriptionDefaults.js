@@ -18,6 +18,7 @@ export function buildNewUserSubscriptionFields() {
       squareSubscriptionId: "",
       subscriptionStartDate: null,
       subscriptionEndDate: null,
+      subscriptionRenewalDate: null,
       foundingOwner: false,
       subscriptionStart: null,
       subscriptionEnd: null,
@@ -53,6 +54,7 @@ export function buildSubscriptionPatchForTier(
     squareSubscriptionId = "",
     subscriptionStartDate = null,
     subscriptionEndDate = null,
+    subscriptionRenewalDate = null,
     foundingOwner = false,
   } = {}
 ) {
@@ -62,6 +64,9 @@ export function buildSubscriptionPatchForTier(
     plan.ownerPlan ?? "None";
   const isOwner =
     plan.canCreateLeagues === true;
+  const renewalDate =
+    subscriptionRenewalDate ??
+    subscriptionEndDate;
 
   return {
     subscriptionTier: tier,
@@ -75,11 +80,14 @@ export function buildSubscriptionPatchForTier(
     squareSubscriptionId,
     subscriptionStartDate,
     subscriptionEndDate,
+    subscriptionRenewalDate:
+      renewalDate,
     foundingOwner,
     subscriptionStart:
       subscriptionStartDate,
     subscriptionEnd:
-      subscriptionEndDate,
+      subscriptionEndDate ??
+      renewalDate,
     isLeagueOwner: isOwner,
     ownerStatus: isOwner
       ? "Approved"

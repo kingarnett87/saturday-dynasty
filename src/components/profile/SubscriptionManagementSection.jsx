@@ -327,6 +327,9 @@ export default function SubscriptionManagementSection({
         currentPlan={
           userData?.ownerPlan
         }
+        onSubscriptionActivated={
+          onSubscriptionUpdated
+        }
       />
     </>
   );

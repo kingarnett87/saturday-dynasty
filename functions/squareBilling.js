@@ -9,7 +9,7 @@ const {
   SUBSCRIPTION_TIERS,
   getSubscriptionPlan,
   getPlanVariationId,
-  buildSubscriptionUserPatch,
+  buildImmediateSubscriptionActivationPatch,
 } = require("./subscriptionPlans");
 const {
   SUBSCRIPTION_ANALYTICS_EVENTS,
@@ -240,24 +240,28 @@ async function createSubscriptionCore(
     parseSquareDate(
       subscription.startDate
     ) || new Date();
-  const endDate =
+  const renewalDate =
     chargedThroughDate ||
     addOneYear(startDate);
 
   const patch =
-    buildSubscriptionUserPatch(
+    buildImmediateSubscriptionActivationPatch(
       tier,
       {
         squareCustomerId:
           customer.id,
         squareSubscriptionId:
           subscription.id,
-        subscriptionStartDate:
-          startDate,
-        subscriptionEndDate: endDate,
-        subscriptionStatus: "active",
+        foundingOwner,
       }
     );
+
+  patch.subscriptionEndDate =
+    renewalDate;
+  patch.subscriptionRenewalDate =
+    renewalDate;
+  patch.subscriptionEnd =
+    renewalDate;
 
   await userRef.update(patch);
 
@@ -278,7 +282,7 @@ async function createSubscriptionCore(
       {
         email,
         planName: plan.name,
-        renewalDate: endDate,
+        renewalDate: renewalDate,
       }
     );
   } catch (emailError) {
@@ -292,7 +296,7 @@ async function createSubscriptionCore(
     subscriptionId: subscription.id,
     customerId: customer.id,
     subscriptionEndDate:
-      endDate.toISOString(),
+      renewalDate.toISOString(),
     tier,
   };
 }
@@ -564,6 +568,8 @@ async function applyRenewalSuccess(
   const patch = {
     subscriptionStatus: "active",
     subscriptionEndDate,
+    subscriptionRenewalDate:
+      subscriptionEndDate,
     subscriptionEnd: subscriptionEndDate,
   };
 
