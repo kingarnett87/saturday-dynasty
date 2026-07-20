@@ -185,14 +185,19 @@ service cloud.firestore {
     match /users/{userId} {
       // Signed-in reads (dashboard, profile, standings, admin tools).
       // Unauthenticated reads enable pre-registration username uniqueness
-      // queries in Register.jsx (where username == value).
-      // MVP only — prefer a Cloud Function for username checks in production.
+      // queries in Register.jsx (where usernameLower == value) and
+      // login username resolution in Login.jsx.
       allow read: if isSignedIn()
         || request.auth == null;
 
       allow create: if isSignedIn()
         && request.auth.uid == userId
+        && request.resource.data.uid == userId
         && request.resource.data.email == authEmail()
+        && request.resource.data.username is string
+        && request.resource.data.username.size() >= 4
+        && request.resource.data.usernameLower is string
+        && request.resource.data.usernameLower == request.resource.data.username.lower()
         && request.resource.data.isLeagueOwner == false
         && request.resource.data.ownerStatus == 'None'
         && request.resource.data.ownerPlan == 'None'

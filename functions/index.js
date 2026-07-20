@@ -1240,18 +1240,39 @@ async function usernameIsAvailable(
   requestedUsername,
   userId
 ) {
+  const normalized =
+    requestedUsername.toLowerCase();
+
   const snapshot = await firestore
     .collection("users")
     .where(
-      "username",
+      "usernameLower",
       "==",
-      requestedUsername
+      normalized
     )
     .limit(1)
     .get();
 
   if (snapshot.empty) {
-    return true;
+    const legacySnapshot =
+      await firestore
+        .collection("users")
+        .where(
+          "username",
+          "==",
+          requestedUsername
+        )
+        .limit(1)
+        .get();
+
+    if (legacySnapshot.empty) {
+      return true;
+    }
+
+    return (
+      legacySnapshot.docs[0].id ===
+      userId
+    );
   }
 
   return (
@@ -1284,6 +1305,8 @@ async function propagateUsernameChange(
 
   await userRef.update({
     username: newUsername,
+    usernameLower:
+      newUsername.toLowerCase(),
     requiresUsernameChange: false,
     usernameChangeReason:
       FieldValue.delete(),

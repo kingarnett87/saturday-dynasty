@@ -1275,6 +1275,19 @@
 
 .sd-auth-page--landing {
   max-width: 640px;
+  padding-top: calc(16px + 1in);
+}
+
+@media (min-width: 768px) {
+  .sd-auth-page--landing {
+    padding-top: calc(24px + 1in);
+  }
+}
+
+@media (min-width: 1024px) {
+  .sd-auth-page--landing {
+    padding-top: calc(40px + 1in);
+  }
 }
 
 @media (min-width: 768px) {
@@ -4378,6 +4391,13 @@
     );
   }
 
+  .sd-page--with-mobile-chrome
+    .sd-beta-notice,
+  .sd-page--with-mobile-chrome
+    .sd-alert:first-child {
+    margin-top: 0;
+  }
+
   .sd-m-dash {
     display: flex;
     flex-direction: column;
@@ -6085,9 +6105,12 @@
 }
 
 @media (max-width: 768px) {
+  .sd-beta-notice {
+    margin-top: 4px;
+  }
+
   .sd-m-top-header {
-    display: grid;
-    grid-template-columns: 52px 1fr var(--sd-touch-min);
+    display: flex;
     align-items: center;
     gap: 8px;
     position: fixed;
@@ -6096,22 +6119,12 @@
     right: 0;
     width: 100%;
     z-index: 9999;
-    height: calc(
-      var(--sd-mobile-header-height)
-      + env(safe-area-inset-top, 0px)
-    );
     min-height: calc(
-      var(--sd-mobile-header-height)
-      + env(safe-area-inset-top, 0px)
-    );
-    max-height: calc(
-      var(--sd-mobile-header-height)
+      var(--sd-mobile-header-body)
       + env(safe-area-inset-top, 0px)
     );
     padding: 8px 10px;
-    padding-top: calc(
-      8px + env(safe-area-inset-top, 0px)
-    );
+    padding-top: var(--sd-mobile-safe-top);
     box-sizing: border-box;
     background: rgba(8, 17, 31, 0.94);
     backdrop-filter: var(--sd-glass-blur);
@@ -6139,7 +6152,9 @@
 
   .sd-m-top-header__welcome {
     display: flex;
+    flex: 1;
     flex-direction: column;
+    justify-content: center;
     min-width: 0;
     line-height: 1.15;
   }
@@ -6191,10 +6206,7 @@
   .sd-m-slide-menu {
     display: block;
     position: fixed;
-    top: calc(
-      var(--sd-mobile-header-height)
-      + env(safe-area-inset-top, 0px)
-    );
+    top: var(--sd-mobile-header-total);
     right: 0;
     bottom: env(safe-area-inset-bottom, 0px);
     left: 0;
@@ -6204,10 +6216,7 @@
 
   .sd-m-slide-menu__backdrop {
     position: fixed;
-    top: calc(
-      var(--sd-mobile-header-height)
-      + env(safe-area-inset-top, 0px)
-    );
+    top: var(--sd-mobile-header-total);
     right: 0;
     bottom: env(safe-area-inset-bottom, 0px);
     left: 0;
@@ -6219,10 +6228,7 @@
 
   .sd-m-slide-menu__panel {
     position: fixed;
-    top: calc(
-      var(--sd-mobile-header-height)
-      + env(safe-area-inset-top, 0px)
-    );
+    top: var(--sd-mobile-header-total);
     right: 0;
     bottom: env(safe-area-inset-bottom, 0px);
     width: min(86vw, 320px);

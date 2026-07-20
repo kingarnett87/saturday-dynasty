@@ -1,6 +1,15 @@
-import { initializeApp } from "firebase/app";
-import { getAuth } from "firebase/auth";
+import {
+  initializeApp,
+  getApps,
+  getApp,
+} from "firebase/app";
+import {
+  getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+} from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
+import { Capacitor } from "@capacitor/core";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCCLv1LJmG2FHccz6SHWR-VyeQzQ8_TFgA",
@@ -9,11 +18,53 @@ const firebaseConfig = {
   storageBucket: "saturday-dynasty.firebasestorage.app",
   messagingSenderId: "876879746484",
   appId: "1:876879746484:web:24dedd2d511d34e0570ee1",
-  measurementId: "G-3FQJNH7F8H"
+  measurementId: "G-3FQJNH7F8H",
 };
 
-const app = initializeApp(firebaseConfig);
+const isNativePlatform =
+  Capacitor.isNativePlatform();
+
+const app =
+  getApps().length > 0
+    ? getApp()
+    : initializeApp(firebaseConfig);
+
+/**
+ * Capacitor WebViews are not browser environments. Use initializeAuth
+ * with indexedDBLocalPersistence on native (Firebase-recommended for
+ * non-DOM / hybrid contexts). Web uses getAuth().
+ *
+ * Pair with capacitor.config server.iosScheme = "https" so Auth REST
+ * requests send Origin: https://localhost (accepted by Identity Toolkit).
+ */
+function createFirebaseAuth(
+  firebaseApp
+) {
+  if (!isNativePlatform) {
+    return getAuth(firebaseApp);
+  }
+
+  try {
+    return initializeAuth(
+      firebaseApp,
+      {
+        persistence:
+          indexedDBLocalPersistence,
+      }
+    );
+  } catch (error) {
+    if (
+      error?.code ===
+      "auth/already-initialized"
+    ) {
+      return getAuth(firebaseApp);
+    }
+
+    throw error;
+  }
+}
 
 export { app };
-export const auth = getAuth(app);
+export const auth =
+  createFirebaseAuth(app);
 export const db = getFirestore(app);

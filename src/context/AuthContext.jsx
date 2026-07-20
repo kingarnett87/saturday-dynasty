@@ -73,7 +73,17 @@ export function AuthProvider({
           );
         }
       } catch (error) {
-        console.error(error);
+        console.error(
+          "[AuthContext] users/{uid} read failed",
+          {
+            uid: user.uid,
+            code: error?.code ?? null,
+            message:
+              error?.message ??
+              String(error),
+          },
+          error
+        );
 
         if (!cancelled) {
           setUserDoc(null);
@@ -135,7 +145,17 @@ export function AuthProvider({
 
         return data;
       } catch (error) {
-        console.error(error);
+        console.error(
+          "[AuthContext] refreshUserDoc failed",
+          {
+            uid: user.uid,
+            code: error?.code ?? null,
+            message:
+              error?.message ??
+              String(error),
+          },
+          error
+        );
         return null;
       }
     };

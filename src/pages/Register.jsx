@@ -28,6 +28,9 @@ import {
 import {
   buildNewUserSubscriptionFields,
 } from "../utils/subscriptionDefaults";
+import {
+  buildCoreUserProfileFields,
+} from "../utils/userProfileFields";
 
 export default function Register() {
   const navigate = useNavigate();
@@ -159,6 +162,23 @@ export default function Register() {
       }
 
       try {
+        const normalizedEmail =
+          email
+            .trim()
+            .toLowerCase();
+
+        const usernameLower =
+          usernameValidation.trimmed.toLowerCase();
+
+        console.log(
+          "[REGISTER] username uniqueness query start",
+          {
+            collection: "users",
+            field: "usernameLower",
+            value: usernameLower,
+          }
+        );
+
         const usernameQuery =
           query(
             collection(
@@ -166,16 +186,52 @@ export default function Register() {
               "users"
             ),
             where(
-              "username",
+              "usernameLower",
               "==",
-              username
+              usernameLower
             )
           );
 
-        const usernameSnapshot =
-          await getDocs(
-            usernameQuery
+        let usernameSnapshot;
+
+        try {
+          usernameSnapshot =
+            await getDocs(
+              usernameQuery
+            );
+        } catch (usernameQueryError) {
+          console.error(
+            "[REGISTER] username uniqueness query failure",
+            {
+              collection: "users",
+              field: "usernameLower",
+              value: usernameLower,
+              code:
+                usernameQueryError?.code ??
+                null,
+              message:
+                usernameQueryError?.message ??
+                String(
+                  usernameQueryError
+                ),
+            },
+            usernameQueryError
           );
+          throw usernameQueryError;
+        }
+
+        console.log(
+          "[REGISTER] username uniqueness query success",
+          {
+            snapshotSize:
+              usernameSnapshot.size,
+            documentIds:
+              usernameSnapshot.docs.map(
+                (docSnap) =>
+                  docSnap.id
+              ),
+          }
+        );
 
         if (
           !usernameSnapshot.empty
@@ -186,10 +242,20 @@ export default function Register() {
           return;
         }
 
+        console.log(
+          "[REGISTER] createUserWithEmailAndPassword",
+          {
+            email: normalizedEmail,
+            username:
+              usernameValidation.trimmed,
+            usernameLower,
+          }
+        );
+
         const userCredential =
           await createUserWithEmailAndPassword(
             auth,
-            email,
+            normalizedEmail,
             password
           );
 
@@ -200,9 +266,16 @@ export default function Register() {
             userCredential.user.uid
           ),
           {
-            username:
-              usernameValidation.trimmed,
-            email,
+            ...buildCoreUserProfileFields(
+              {
+                uid: userCredential
+                  .user.uid,
+                username:
+                  usernameValidation.trimmed,
+                email:
+                  normalizedEmail,
+              }
+            ),
             city,
             state,
 
@@ -256,7 +329,8 @@ export default function Register() {
             {
               uid: userCredential
                 .user.uid,
-              email,
+              email:
+                normalizedEmail,
             }
           );
 

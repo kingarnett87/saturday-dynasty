@@ -101,7 +101,7 @@ export async function resolveUsername(
             where(
               "email",
               "==",
-              username.trim()
+              username.trim().toLowerCase()
             )
           )
         );

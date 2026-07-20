@@ -73,13 +73,24 @@
   --sd-max-width: 1200px;
   --sd-nav-height: 84px;
   --sd-bottom-nav-height: 60px;
-  --sd-mobile-header-height: 90px;
-  --sd-mobile-header-body: 64px;
+  --sd-mobile-header-body: 72px;
   --sd-mobile-header-pad: 16px;
-  --sd-mobile-header-gap: var(--sd-space-lg);
+  --sd-mobile-header-gap: var(--sd-space-md);
+  --sd-mobile-safe-top: max(
+    env(safe-area-inset-top, 0px),
+    16px
+  );
+  --sd-mobile-header-total: calc(
+    var(--sd-mobile-safe-top)
+    + var(--sd-mobile-header-body)
+  );
+  /* Legacy alias — total fixed header height incl. safe area */
+  --sd-mobile-header-height: var(
+    --sd-mobile-header-body
+  );
   --sd-mobile-content-offset: calc(
-    env(safe-area-inset-top, 0px)
-    + var(--sd-mobile-header-height)
+    var(--sd-mobile-header-total)
+    + var(--sd-mobile-header-gap)
   );
   --sd-touch-min: 48px;
 

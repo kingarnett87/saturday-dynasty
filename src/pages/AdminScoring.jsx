@@ -403,7 +403,7 @@ export default function AdminScoring() {
           });
 
         setMessage(
-          `Scores processed successfully.\n\nProcessed Members: ${result.processedMembers}\nWeekly Scores Created: ${result.weeklyScoresCreated}\nLeagues Processed: ${result.leaguesProcessed}${
+          `Scores processed successfully.\n\nProcessed Members: ${result.processedMembers}\nWeekly Scores Written: ${result.weeklyScoresCreated}\nLeagues Processed: ${result.leaguesProcessed}${
             result.warnings?.length
               ? `\n\nNon-critical warnings:\n${result.warnings
                   .map(

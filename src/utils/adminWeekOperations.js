@@ -188,6 +188,30 @@ function findMatchingScores(
   );
 }
 
+function buildWeeklyScoreDocumentId({
+  leagueId,
+  userId,
+  week,
+  team,
+}) {
+  const teamKey =
+    canonicalTeamName(team)
+      .replace(
+        /[^a-zA-Z0-9]+/g,
+        "_"
+      )
+      .replace(
+        /^_+|_+$/g,
+        ""
+      )
+      .slice(0, 80) ||
+    "unknown";
+
+  return `${leagueId}__${userId}__w${Number(
+    week
+  )}__${teamKey}`;
+}
+
 function buildRankMap(
   members,
   armyNavyResult = null
@@ -981,7 +1005,7 @@ export async function processLeagueScores({
   );
 
   for (
-    let weekToClear = 1;
+    let weekToClear = 0;
     weekToClear <=
       Number(processedWeek);
     weekToClear += 1
@@ -1203,27 +1227,42 @@ export async function processLeagueScores({
         };
 
         try {
+          const weeklyScoreDocumentId =
+            buildWeeklyScoreDocumentId(
+              {
+                leagueId,
+                userId:
+                  memberUid,
+                week: Number(
+                  score.week
+                ),
+                team: score.team,
+              }
+            );
+          const weeklyScoreDocumentPath = `weeklyScores/${weeklyScoreDocumentId}`;
+
           logFirestoreWrite(
             "weeklyScores",
-            "weeklyScores/{autoId}",
+            weeklyScoreDocumentPath,
             weeklyScorePayload
           );
 
-          const weeklyScoreRef =
-            await addDoc(
-              collection(
-                db,
-                "weeklyScores"
-              ),
-              weeklyScorePayload
-            );
+          await setDoc(
+            doc(
+              db,
+              "weeklyScores",
+              weeklyScoreDocumentId
+            ),
+            weeklyScorePayload,
+            { merge: false }
+          );
 
           weeklyScoresCreated += 1;
 
           weeklyScoresWriteResults.push({
             status: "success",
             documentId:
-              weeklyScoreRef.id,
+              weeklyScoreDocumentId,
             team: score.team,
             week: Number(score.week),
             points: score.points,

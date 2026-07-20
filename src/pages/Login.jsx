@@ -9,56 +9,31 @@ import {
 } from "firebase/auth";
 
 import {
-  collection,
-  getDocs,
-  query,
-  where,
-} from "firebase/firestore";
-
-import {
   useNavigate
 } from "react-router-dom";
 
-import { auth, db } from "../firebase";
+import { auth } from "../firebase";
 import Logo from "../components/common/Logo";
+import {
+  resolveLoginEmail,
+} from "../utils/resolveLoginEmail";
 
-async function resolveLoginEmail(
-  identifier
+function logFirebaseAuthError(
+  label,
+  err
 ) {
-  const trimmed =
-    identifier.trim();
-
-  if (trimmed.includes("@")) {
-    return trimmed;
-  }
-
-  const usernameSnapshot =
-    await getDocs(
-      query(
-        collection(
-          db,
-          "users"
-        ),
-        where(
-          "username",
-          "==",
-          trimmed
-        )
-      )
-    );
-
-  if (
-    usernameSnapshot.empty ||
-    !usernameSnapshot.docs?.[0]
-  ) {
-    return null;
-  }
-
-  const userData =
-    usernameSnapshot.docs[0].data();
-
-  return (
-    userData.email ?? null
+  console.error(
+    label,
+    {
+      code: err?.code ?? null,
+      message:
+        err?.message ?? null,
+      customData:
+        err?.customData ?? null,
+      stack: err?.stack ?? null,
+      name: err?.name ?? null,
+    },
+    err
   );
 }
 
@@ -128,20 +103,14 @@ export default function Login() {
             trimmedIdentifier
           );
       } catch (lookupError) {
-        console.log(
-          "[LOGIN] loginFailure",
-          {
-            identifier:
-              trimmedIdentifier,
-            resolvedEmail: null,
-            code: lookupError?.code,
-            message:
-              lookupError?.message,
-          }
+        logFirebaseAuthError(
+          "[LOGIN] resolveLoginEmail failure",
+          lookupError
         );
 
         setError(
-          "Unable to login. Please try again."
+          lookupError?.message ||
+            String(lookupError)
         );
         setSubmitting(false);
         return;
@@ -149,13 +118,10 @@ export default function Login() {
 
       if (!resolvedEmail) {
         console.log(
-          "[LOGIN] loginFailure",
+          "[LOGIN] username not found",
           {
             identifier:
               trimmedIdentifier,
-            resolvedEmail: null,
-            message:
-              "Username not found.",
           }
         );
 
@@ -166,15 +132,25 @@ export default function Login() {
         return;
       }
 
+      const signInEmail =
+        resolvedEmail;
+
       console.log(
-        "[LOGIN] resolvedEmail",
-        resolvedEmail
+        "[LOGIN] signInWithEmailAndPassword",
+        {
+          identifier:
+            trimmedIdentifier,
+          firestoreResolvedEmail:
+            resolvedEmail,
+          signInEmail,
+          requestUrl: `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${auth.app.options.apiKey}`,
+        }
       );
 
       try {
         await signInWithEmailAndPassword(
           auth,
-          resolvedEmail,
+          signInEmail,
           password
         );
 
@@ -183,50 +159,19 @@ export default function Login() {
           {
             identifier:
               trimmedIdentifier,
-            resolvedEmail,
+            signInEmail,
           }
         );
       } catch (err) {
-        console.log(
-          "[LOGIN] loginFailure",
-          {
-            identifier:
-              trimmedIdentifier,
-            resolvedEmail,
-            code: err?.code,
-            message:
-              err?.message,
-          }
+        logFirebaseAuthError(
+          "[LOGIN] signInWithEmailAndPassword failure",
+          err
         );
 
-        console.error(err);
-
-        if (
-          err.code ===
-          "auth/user-not-found"
-        ) {
-          setError(
-            "No account found with that email."
-          );
-        } else if (
-          err.code ===
-          "auth/wrong-password"
-        ) {
-          setError(
-            "Incorrect password."
-          );
-        } else if (
-          err.code ===
-          "auth/invalid-email"
-        ) {
-          setError(
-            "Invalid email address."
-          );
-        } else {
-          setError(
-            "Unable to login. Please try again."
-          );
-        }
+        setError(
+          err?.message ||
+            String(err)
+        );
       } finally {
         setSubmitting(false);
       }

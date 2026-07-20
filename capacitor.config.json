@@ -1,0 +1,10 @@
+{
+  "appId": "com.saturdaydynasty.app",
+  "appName": "saturday-dynasty",
+  "webDir": "dist",
+  "server": {
+    "hostname": "localhost",
+    "iosScheme": "ionic",
+    "androidScheme": "https"
+  }
+}
