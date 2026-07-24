@@ -1,7 +1,67 @@
 import { APP_CONFIG } from "../config/appConfig";
-import { SQUARE_CARD_DARK_STYLE } from "../config/squareCardStyles";
+import { logSquarePaymentsInvocation } from "./squareConfigAudit";
 
 const LOG_PREFIX = "[initializeSquareCard]";
+
+let activeCardInstance = null;
+let cardLifecycleChain =
+  Promise.resolve();
+
+function queueCardLifecycle(task) {
+  const next =
+    cardLifecycleChain.then(
+      task,
+      task
+    );
+
+  cardLifecycleChain =
+    next.catch((error) => {
+      console.error(
+        LOG_PREFIX,
+        "card lifecycle error",
+        error
+      );
+    });
+
+  return next;
+}
+
+async function destroyActiveSquareCardNow(
+  reason = "cleanup"
+) {
+  if (!activeCardInstance) {
+    console.log(
+      LOG_PREFIX,
+      `[destroy:${reason}] no active card`
+    );
+    return;
+  }
+
+  console.log(
+    LOG_PREFIX,
+    `[destroy:${reason}] destroying card`
+  );
+
+  try {
+    await activeCardInstance.destroy?.();
+  } catch (error) {
+    console.error(
+      LOG_PREFIX,
+      `[destroy:${reason}] card.destroy() failed`,
+      error
+    );
+  } finally {
+    activeCardInstance = null;
+  }
+}
+
+export async function destroyActiveSquareCard(
+  reason = "cleanup"
+) {
+  return queueCardLifecycle(() =>
+    destroyActiveSquareCardNow(reason)
+  );
+}
 
 export function getMissingSquareEnvVars({
   applicationId,
@@ -35,35 +95,90 @@ export function getSquareConnectedLabel() {
   return "✓ Square Sandbox Connected";
 }
 
-function logContainerState(
-  containerElement,
-  label
+function getContainerDiagnostics(
+  containerElement
 ) {
-  console.log(
-    LOG_PREFIX,
-    label,
-    {
-      isConnected:
-        containerElement?.isConnected ??
-        false,
-      hidden:
-        containerElement?.hidden ??
-        null,
-      offsetWidth:
-        containerElement?.offsetWidth ??
-        0,
-      offsetHeight:
-        containerElement?.offsetHeight ??
-        0,
-      id: containerElement?.id ?? null,
-    }
-  );
+  if (!containerElement) {
+    return null;
+  }
+
+  const computed =
+    getComputedStyle(containerElement);
+  const parent =
+    containerElement.parentElement;
+  const parentComputed = parent
+    ? getComputedStyle(parent)
+    : null;
+
+  return {
+    connected:
+      containerElement.isConnected,
+    hidden: containerElement.hidden,
+    width: containerElement.offsetWidth,
+    height:
+      containerElement.offsetHeight,
+    display: computed.display,
+    visibility: computed.visibility,
+    opacity: computed.opacity,
+    position: computed.position,
+    parent: parent
+      ? {
+          tagName: parent.tagName,
+          className: parent.className,
+          width: parent.offsetWidth,
+          height: parent.offsetHeight,
+          display:
+            parentComputed?.display ??
+            null,
+          visibility:
+            parentComputed?.visibility ??
+            null,
+          opacity:
+            parentComputed?.opacity ??
+            null,
+        }
+      : null,
+  };
+}
+
+function logSquareCardDiagnostics({
+  Square,
+  applicationId,
+  locationId,
+  containerElement,
+}) {
+  console.log(LOG_PREFIX, {
+    sdkPresent: Boolean(Square),
+    sdkKeys: Square
+      ? Object.keys(Square)
+      : [],
+    applicationId,
+    locationId,
+    pageOrigin:
+      typeof window !== "undefined"
+        ? window.location.origin
+        : null,
+    isSecureContext:
+      typeof window !== "undefined"
+        ? window.isSecureContext
+        : null,
+    squareScriptCount:
+      typeof document !== "undefined"
+        ? document.querySelectorAll(
+            'script[src*="squarecdn.com"]'
+          ).length
+        : 0,
+    container:
+      getContainerDiagnostics(
+        containerElement
+      ),
+  });
 }
 
 async function waitForVisibleContainer(
   containerElement,
   {
-    maxAttempts = 60,
+    maxAttempts = 120,
   } = {}
 ) {
   for (
@@ -71,10 +186,20 @@ async function waitForVisibleContainer(
     attempt < maxAttempts;
     attempt += 1
   ) {
+    const diagnostics =
+      getContainerDiagnostics(
+        containerElement
+      );
+
     if (
-      containerElement?.isConnected &&
-      containerElement.offsetWidth > 0 &&
-      containerElement.offsetHeight > 0
+      diagnostics?.connected &&
+      !diagnostics.hidden &&
+      diagnostics.width > 0 &&
+      diagnostics.height > 0 &&
+      diagnostics.display !== "none" &&
+      diagnostics.visibility !==
+        "hidden" &&
+      Number(diagnostics.opacity) > 0
     ) {
       return containerElement;
     }
@@ -84,40 +209,17 @@ async function waitForVisibleContainer(
     });
   }
 
-  return containerElement;
-}
+  console.error(
+    LOG_PREFIX,
+    "container never became visible",
+    getContainerDiagnostics(
+      containerElement
+    )
+  );
 
-async function attachCardWithTimeout(
-  card,
-  containerElement,
-  timeoutMs = 20000
-) {
-  let timeoutId;
-
-  const timeoutPromise =
-    new Promise((_, reject) => {
-      timeoutId = window.setTimeout(
-        () => {
-          reject(
-            new Error(
-              "Square card.attach() timed out. Refresh the page and try again."
-            )
-          );
-        },
-        timeoutMs
-      );
-    });
-
-  try {
-    await Promise.race([
-      card.attach(
-        containerElement
-      ),
-      timeoutPromise,
-    ]);
-  } finally {
-    window.clearTimeout(timeoutId);
-  }
+  throw new Error(
+    "Payment card container is not visible."
+  );
 }
 
 export async function initializeSquareCard({
@@ -125,147 +227,114 @@ export async function initializeSquareCard({
   locationId,
   containerElement,
   loadSquare,
+  shouldContinue = () => true,
 }) {
-  console.log(
-    LOG_PREFIX,
-    "Step 0: initializeSquareCard called"
-  );
+  return queueCardLifecycle(
+    async () => {
+      const missingEnvVars =
+        getMissingSquareEnvVars({
+          applicationId,
+          locationId,
+        });
 
-  const missingEnvVars =
-    getMissingSquareEnvVars({
-      applicationId,
-      locationId,
-    });
+      if (missingEnvVars.length > 0) {
+        throw new Error(
+          `Square payment form is not configured. Missing environment variable(s): ${missingEnvVars.join(", ")}.`
+        );
+      }
 
-  if (missingEnvVars.length > 0) {
-    throw new Error(
-      `Square payment form is not configured. Missing environment variable(s): ${missingEnvVars.join(", ")}.`
-    );
-  }
+      if (!containerElement) {
+        throw new Error(
+          "Payment card container is not mounted."
+        );
+      }
 
-  if (!containerElement) {
-    throw new Error(
-      "Payment card container is not mounted."
-    );
-  }
+      await waitForVisibleContainer(
+        containerElement
+      );
 
-  logContainerState(
-    containerElement,
-    "Step 0b: card container before SDK load"
-  );
+      if (!shouldContinue()) {
+        throw new Error(
+          "Square card initialization was cancelled."
+        );
+      }
 
-  console.log(
-    LOG_PREFIX,
-    "Step 1: loading Square SDK..."
-  );
+      const Square = await loadSquare();
 
-  const Square = await loadSquare();
+      if (!shouldContinue()) {
+        throw new Error(
+          "Square card initialization was cancelled."
+        );
+      }
 
-  console.log(
-    LOG_PREFIX,
-    "Step 1 complete: Square SDK loaded",
-    {
-      squareSdkLoaded: Boolean(Square),
-      windowSquareExists: Boolean(
-        window.Square
-      ),
+      await destroyActiveSquareCardNow(
+        "before payments.card()"
+      );
+
+      if (!shouldContinue()) {
+        throw new Error(
+          "Square card initialization was cancelled."
+        );
+      }
+
+      logSquareCardDiagnostics({
+        Square,
+        applicationId,
+        locationId,
+        containerElement,
+      });
+
+      logSquarePaymentsInvocation({
+        applicationId,
+        locationId,
+      });
+
+      const payments =
+        await Square.payments(
+          applicationId,
+          locationId
+        );
+
+      await waitForVisibleContainer(
+        containerElement
+      );
+
+      if (!shouldContinue()) {
+        throw new Error(
+          "Square card initialization was cancelled."
+        );
+      }
+
+      logSquareCardDiagnostics({
+        Square,
+        applicationId,
+        locationId,
+        containerElement,
+      });
+
+      const card =
+        await payments.card();
+
+      activeCardInstance = card;
+
+      await waitForVisibleContainer(
+        containerElement
+      );
+
+      if (!shouldContinue()) {
+        await destroyActiveSquareCardNow(
+          "cancelled before attach"
+        );
+        throw new Error(
+          "Square card initialization was cancelled."
+        );
+      }
+
+      await card.attach(
+        containerElement
+      );
+
+      return card;
     }
   );
-
-  console.log(
-    LOG_PREFIX,
-    "Step 2: calling Square.payments(applicationId, locationId)..."
-  );
-
-  let payments;
-
-  try {
-    payments = await Square.payments(
-      applicationId,
-      locationId
-    );
-  } catch (error) {
-    console.error(
-      LOG_PREFIX,
-      "Step 2 failed: Square.payments() threw",
-      error
-    );
-    throw error;
-  }
-
-  console.log(
-    LOG_PREFIX,
-    "Step 2 complete: payments instance created",
-    {
-      paymentsCreated: Boolean(payments),
-    }
-  );
-
-  console.log(
-    LOG_PREFIX,
-    "Step 3: calling payments.card()..."
-  );
-
-  let card;
-
-  try {
-    card = await payments.card({
-      style: SQUARE_CARD_DARK_STYLE,
-    });
-  } catch (error) {
-    console.error(
-      LOG_PREFIX,
-      "Step 3 failed: payments.card() threw",
-      error
-    );
-    throw error;
-  }
-
-  console.log(
-    LOG_PREFIX,
-    "Step 3 complete: card element created",
-    {
-      cardCreated: Boolean(card),
-    }
-  );
-
-  logContainerState(
-    containerElement,
-    "Step 4a: card container before attach"
-  );
-
-  await waitForVisibleContainer(
-    containerElement
-  );
-
-  logContainerState(
-    containerElement,
-    "Step 4a-b: card container after layout wait"
-  );
-
-  console.log(
-    LOG_PREFIX,
-    "Step 4b: card.attach() starting..."
-  );
-
-  try {
-    await attachCardWithTimeout(
-      card,
-      containerElement
-    );
-  } catch (error) {
-    console.error(
-      LOG_PREFIX,
-      "Step 4 failed: card.attach() threw",
-      error
-    );
-    throw error;
-  }
-
-  console.log(
-    LOG_PREFIX,
-    "Step 4 complete: card.attach() finished successfully"
-  );
-
-  return card;
 }

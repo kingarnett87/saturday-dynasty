@@ -520,6 +520,8 @@
 .sd-square-payment__card {
   width: 100%;
   min-height: 120px;
+  min-width: 1px;
+  display: block;
   position: relative;
   z-index: 1;
   isolation: isolate;
@@ -6061,6 +6063,10 @@
 
 .sd-toast--error {
   border-color: rgba(248, 113, 113, 0.45);
+}
+
+.sd-toast--success {
+  border-color: rgba(74, 222, 128, 0.45);
 }
 
 .sd-toast__message {

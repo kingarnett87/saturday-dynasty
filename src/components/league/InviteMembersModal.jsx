@@ -1,9 +1,11 @@
 import {
+  useEffect,
   useMemo,
   useState,
 } from "react";
 
 import { Button, Badge } from "../ui";
+import AppToast from "../common/AppToast";
 import SubscriptionUpgradeModal from "../subscription/SubscriptionUpgradeModal";
 import { useAuth } from "../../context/AuthContext";
 import {
@@ -18,8 +20,11 @@ import {
   formatMemberCapacity,
   isLeagueAtCapacity,
   isNativeShareSupported,
+  isValidUsPhoneNumber,
+  mapEmailInviteError,
+  mapSmsInviteError,
   parseEmailList,
-  parsePhoneList,
+  sendLeagueInviteSMS,
   sendLeagueInvites,
   shareInvitation,
 } from "../../utils/inviteMembers";
@@ -88,7 +93,7 @@ export default function InviteMembersModal({
   onClose,
   league,
 }) {
-  const { userDoc } = useAuth();
+  const { user, userDoc } = useAuth();
   const [
     upgradeModalOpen,
     setUpgradeModalOpen,
@@ -97,13 +102,19 @@ export default function InviteMembersModal({
     useState("");
   const [emailInput, setEmailInput] =
     useState("");
-  const [phoneInput, setPhoneInput] =
+  const [smsPhoneInput, setSmsPhoneInput] =
+    useState("");
+  const [smsCustomMessage, setSmsCustomMessage] =
     useState("");
   const [statusMessage, setStatusMessage] =
     useState("");
   const [errorMessage, setErrorMessage] =
     useState("");
+  const [toast, setToast] =
+    useState(null);
   const [busy, setBusy] =
+    useState(false);
+  const [smsBusy, setSmsBusy] =
     useState(false);
 
   const inviteAccess =
@@ -168,6 +179,30 @@ export default function InviteMembersModal({
     setUpgradeModalOpen(true);
   };
 
+  useEffect(() => {
+    if (!toast?.message) {
+      return undefined;
+    }
+
+    const timer = window.setTimeout(
+      () => {
+        setToast(null);
+      },
+      5000
+    );
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [toast?.message]);
+
+  const showToast = (
+    message,
+    variant = "success"
+  ) => {
+    setToast({ message, variant });
+  };
+
   const runCopy = async (
     value,
     successMessage
@@ -219,21 +254,25 @@ export default function InviteMembersModal({
 
   const handleSendInvites = async ({
     emails = [],
-    phones = [],
   }) => {
     if (atCapacity) {
       setErrorMessage(
         "This league is at member capacity."
       );
+      showToast(
+        "This league is at member capacity.",
+        "error"
+      );
       return;
     }
 
-    if (
-      emails.length === 0 &&
-      phones.length === 0
-    ) {
+    if (emails.length === 0) {
       setErrorMessage(
-        "Enter at least one email address or phone number."
+        "Enter at least one email address."
+      );
+      showToast(
+        "Enter at least one email address.",
+        "error"
       );
       return;
     }
@@ -247,8 +286,8 @@ export default function InviteMembersModal({
         await sendLeagueInvites({
           leagueId: league.id,
           emails,
-          phoneNumbers: phones,
           personalMessage,
+          joinLink,
         });
 
       const parts = [];
@@ -259,32 +298,103 @@ export default function InviteMembersModal({
         );
       }
 
-      if (result?.smsSent) {
-        parts.push(
-          `${result.smsSent} text invite${result.smsSent === 1 ? "" : "s"} sent`
-        );
-      }
-
-      setStatusMessage(
+      const successMessage =
         parts.join(" · ") ||
-          "Invitations sent."
-      );
+        "Invitations sent.";
 
-      if (emails.length) {
-        setEmailInput("");
-      }
-
-      if (phones.length) {
-        setPhoneInput("");
-      }
+      setStatusMessage(successMessage);
+      showToast(successMessage, "success");
+      setEmailInput("");
     } catch (error) {
       console.error(error);
+      const friendlyMessage =
+        mapEmailInviteError(error);
       setErrorMessage(
-        error.message ||
-          "Unable to send invitations."
+        friendlyMessage
+      );
+      showToast(
+        friendlyMessage,
+        "error"
       );
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleSendSmsInvite = async () => {
+    if (!user) {
+      showToast(
+        "Please sign in to send SMS invitations.",
+        "error"
+      );
+      return;
+    }
+
+    if (
+      showPaywalls &&
+      !inviteAccess.canSendTextInvites
+    ) {
+      openUpgrade("Elite");
+      return;
+    }
+
+    if (atCapacity) {
+      showToast(
+        "This league is at member capacity.",
+        "error"
+      );
+      return;
+    }
+
+    if (
+      !isValidUsPhoneNumber(
+        smsPhoneInput
+      )
+    ) {
+      showToast(
+        "Please enter a valid US phone number.",
+        "error"
+      );
+      return;
+    }
+
+    setSmsBusy(true);
+    setErrorMessage("");
+    setStatusMessage("");
+
+    try {
+      await sendLeagueInviteSMS({
+        leagueId: league.id,
+        phoneNumber: smsPhoneInput,
+        customMessage:
+          smsCustomMessage,
+      });
+
+      const successMessage =
+        "Text invitation sent successfully.";
+
+      setStatusMessage(successMessage);
+      showToast(successMessage, "success");
+      setSmsPhoneInput("");
+      setSmsCustomMessage("");
+    } catch (error) {
+      console.error(error);
+      const friendlyMessage =
+        mapSmsInviteError(error);
+      const displayMessage =
+        friendlyMessage.toLowerCase() ===
+        "internal"
+          ? "SMS request failed before reaching the server. Refresh the page and try again."
+          : friendlyMessage;
+      setErrorMessage(
+        displayMessage
+      );
+      showToast(
+        displayMessage,
+        "error"
+      );
+    } finally {
+      setSmsBusy(false);
     }
   };
 
@@ -527,64 +637,107 @@ export default function InviteMembersModal({
             </InviteFeatureSection>
 
             <InviteFeatureSection
-              title="Text Invitations"
+              title="Send Text Invitation"
               tierLabel="Elite"
-              locked={
-                showPaywalls &&
-                !inviteAccess.canSendTextInvites
-              }
-              requiredPlan="Elite"
-              onUpgrade={() =>
-                openUpgrade("Elite")
-              }
-              description="Send SMS invitations to one or more phone numbers."
+              description="Send an SMS invitation with your league code and join link."
             >
-              <div className="sd-field">
-                <label className="sd-label">
-                  Phone numbers
-                </label>
-                <textarea
-                  className="sd-textarea"
-                  rows={3}
-                  placeholder="5551234567, 5559876543"
-                  value={phoneInput}
-                  onChange={(event) =>
-                    setPhoneInput(
-                      event.target
-                        .value
-                    )
-                  }
-                />
-              </div>
-              <p className="sd-text sd-text--xs sd-text--muted">
-                Preview:{" "}
-                {buildSmsInvitationBody(
-                  {
-                    leagueName:
-                      league?.leagueName,
-                    ownerName,
-                    leagueCode:
-                      league?.leagueCode,
-                    joinLink,
-                    personalMessage,
-                  }
-                )}
-              </p>
-              <Button
-                variant="gold"
-                size="sm"
-                disabled={busy || atCapacity}
-                onClick={() =>
-                  handleSendInvites({
-                    phones:
-                      parsePhoneList(
-                        phoneInput
-                      ),
-                  })
-                }
-              >
-                Send Text Invites
-              </Button>
+              {showPaywalls &&
+              !inviteAccess.canSendTextInvites ? (
+                <div className="sd-invite-feature__locked">
+                  <p className="sd-text sd-text--sm sd-invite-sms-upgrade__title">
+                    SMS Invitations
+                  </p>
+                  <p className="sd-text sd-text--sm sd-text--muted">
+                    Available with Elite
+                  </p>
+                  <Button
+                    variant="gold"
+                    size="sm"
+                    onClick={() =>
+                      openUpgrade("Elite")
+                    }
+                  >
+                    Upgrade to Elite
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <div className="sd-field">
+                    <label
+                      className="sd-label"
+                      htmlFor="invite-sms-phone"
+                    >
+                      Phone Number
+                    </label>
+                    <input
+                      id="invite-sms-phone"
+                      className="sd-input"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      placeholder="5551234567"
+                      value={smsPhoneInput}
+                      onChange={(event) =>
+                        setSmsPhoneInput(
+                          event.target
+                            .value
+                        )
+                      }
+                    />
+                  </div>
+
+                  <div className="sd-field">
+                    <label
+                      className="sd-label"
+                      htmlFor="invite-sms-message"
+                    >
+                      Optional Message
+                    </label>
+                    <textarea
+                      id="invite-sms-message"
+                      className="sd-textarea"
+                      rows={3}
+                      placeholder="Add a personal note..."
+                      value={smsCustomMessage}
+                      onChange={(event) =>
+                        setSmsCustomMessage(
+                          event.target
+                            .value
+                        )
+                      }
+                    />
+                  </div>
+
+                  <p className="sd-text sd-text--xs sd-text--muted">
+                    Preview:{" "}
+                    {buildSmsInvitationBody(
+                      {
+                        leagueName:
+                          league?.leagueName,
+                        leagueCode:
+                          league?.leagueCode,
+                        customMessage:
+                          smsCustomMessage,
+                      }
+                    )}
+                  </p>
+
+                  <Button
+                    variant="gold"
+                    size="sm"
+                    disabled={
+                      smsBusy || atCapacity
+                    }
+                    onClick={
+                      handleSendSmsInvite
+                    }
+                  >
+                    {smsBusy
+                      ? "Sending..."
+                      : "Send Invitation"}
+                  </Button>
+                </>
+              )}
             </InviteFeatureSection>
 
             {statusMessage && (
@@ -609,6 +762,14 @@ export default function InviteMembersModal({
         }
         userData={userDoc}
         currentPlan={currentPlan}
+      />
+
+      <AppToast
+        message={toast?.message}
+        variant={toast?.variant || "error"}
+        onDismiss={() =>
+          setToast(null)
+        }
       />
     </>
   );

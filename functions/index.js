@@ -1,6 +1,10 @@
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
+const { logger } = require("firebase-functions");
+const TWILIO_ACCOUNT_SID = defineSecret("TWILIO_ACCOUNT_SID");
+const TWILIO_AUTH_TOKEN = defineSecret("TWILIO_AUTH_TOKEN");
+const TWILIO_PHONE_NUMBER = defineSecret("TWILIO_PHONE_NUMBER");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const {
@@ -28,6 +32,9 @@ const {
   sendLeagueInvitesCore,
 } = require("./leagueInvites");
 const {
+  sendLeagueInviteSMSCore,
+} = require("./twilioSms");
+const {
   submitPaidOwnerApplicationCore,
   approveOwnerApplicationCore,
   rejectOwnerApplicationCore,
@@ -46,6 +53,7 @@ const squarePlanBasic = defineSecret("SQUARE_PLAN_BASIC");
 const squarePlanPremium = defineSecret("SQUARE_PLAN_PREMIUM");
 const squarePlanPro = defineSecret("SQUARE_PLAN_PRO");
 const squarePlanElite = defineSecret("SQUARE_PLAN_ELITE");
+const squareEnvironment = defineSecret("SQUARE_ENVIRONMENT");
 
 const ADMIN_EMAIL = "kingarnett87@gmail.com";
 
@@ -281,6 +289,8 @@ function requireSignedIn(request) {
 
 function withSquareSecrets(handler) {
   return async (request) => {
+    process.env.SQUARE_ENVIRONMENT =
+      squareEnvironment.value();
     process.env.SQUARE_ACCESS_TOKEN =
       squareAccessToken.value();
     process.env.SQUARE_LOCATION_ID =
@@ -1353,12 +1363,17 @@ async function propagateUsernameChange(
   }
 }
 
-const USERNAME_CHANGE_ALLOWED_ORIGINS = [
+const APP_ALLOWED_ORIGINS = [
   "http://localhost:5173",
   "http://127.0.0.1:5173",
+  "https://saturday-dynasty.web.app",
+  "https://saturday-dynasty.firebaseapp.com",
   "https://saturdaydynasty.com",
   "https://www.saturdaydynasty.com",
 ];
+
+const USERNAME_CHANGE_ALLOWED_ORIGINS =
+  APP_ALLOWED_ORIGINS;
 
 const usernameChangeCors = cors({
   origin(origin, callback) {
@@ -1791,6 +1806,7 @@ exports.reviewUsernameChangeRequest =
 exports.createSubscription = onCall(
   {
     secrets: [
+      squareEnvironment,
       squareAccessToken,
       squareLocationId,
       resendApiKey,
@@ -1820,6 +1836,7 @@ exports.createSubscription = onCall(
 exports.cancelSubscription = onCall(
   {
     secrets: [
+      squareEnvironment,
       squareAccessToken,
       squareLocationId,
       resendApiKey,
@@ -1841,6 +1858,7 @@ exports.cancelSubscription = onCall(
 exports.reactivateSubscription = onCall(
   {
     secrets: [
+      squareEnvironment,
       squareAccessToken,
       squareLocationId,
       resendApiKey,
@@ -1862,6 +1880,7 @@ exports.reactivateSubscription = onCall(
 exports.updatePaymentMethod = onCall(
   {
     secrets: [
+      squareEnvironment,
       squareAccessToken,
       squareLocationId,
     ],
@@ -1885,6 +1904,7 @@ exports.updatePaymentMethod = onCall(
 exports.submitPaidOwnerApplication = onCall(
   {
     secrets: [
+      squareEnvironment,
       squareAccessToken,
       squareLocationId,
       resendApiKey,
@@ -1932,6 +1952,7 @@ exports.approveOwnerApplication = onCall(
 exports.rejectOwnerApplication = onCall(
   {
     secrets: [
+      squareEnvironment,
       squareAccessToken,
       squareLocationId,
       resendApiKey,
@@ -1954,6 +1975,7 @@ exports.rejectOwnerApplication = onCall(
 exports.submitPaidOwnerUpgrade = onCall(
   {
     secrets: [
+      squareEnvironment,
       squareAccessToken,
       squareLocationId,
     ],
@@ -1997,6 +2019,7 @@ exports.approveOwnerUpgrade = onCall(
 exports.rejectOwnerUpgrade = onCall(
   {
     secrets: [
+      squareEnvironment,
       squareAccessToken,
       squareLocationId,
     ],
@@ -2018,6 +2041,7 @@ exports.rejectOwnerUpgrade = onCall(
 exports.squareWebhook = onRequest(
   {
     secrets: [
+      squareEnvironment,
       squareWebhookSignatureKey,
       squareAccessToken,
       resendApiKey,
@@ -2033,6 +2057,8 @@ exports.squareWebhook = onRequest(
     }
 
     try {
+      process.env.SQUARE_ENVIRONMENT =
+        squareEnvironment.value();
       process.env.SQUARE_WEBHOOK_SIGNATURE_KEY =
         squareWebhookSignatureKey.value();
       process.env.RESEND_API_KEY =
@@ -2059,38 +2085,225 @@ exports.squareWebhook = onRequest(
   }
 );
 
-exports.sendLeagueInvites = onCall(
+exports.sendLeagueInvites = onRequest(
   {
+    region: "us-central1",
+    cors: APP_ALLOWED_ORIGINS,
     secrets: [resendApiKey],
   },
-  async (request) => {
-    const userId =
-      requireSignedIn(request);
-    process.env.RESEND_API_KEY =
-      resendApiKey.value();
+  (req, res) => {
+    usernameChangeCors(
+      req,
+      res,
+      async () => {
+        if (req.method === "OPTIONS") {
+          res.status(204).send("");
+          return;
+        }
 
-    return sendLeagueInvitesCore(
-      firestore,
-      userId,
-      request.auth.token.email ||
-        "",
-      {
-        leagueId:
-          request.data?.leagueId,
-        emails:
-          request.data?.emails ||
-          [],
-        phoneNumbers:
-          request.data
-            ?.phoneNumbers ||
-          [],
-        personalMessage:
-          request.data
-            ?.personalMessage ||
-          "",
-        joinLink:
-          request.data?.joinLink ||
-          "",
+        if (req.method !== "POST") {
+          sendHttpError(
+            res,
+            405,
+            "Method not allowed."
+          );
+          return;
+        }
+
+        try {
+          const decodedToken =
+            await verifyHttpAuth(req);
+          const body =
+            req.body?.data ||
+            req.body ||
+            {};
+
+          process.env.RESEND_API_KEY =
+            resendApiKey.value();
+
+          const result =
+            await sendLeagueInvitesCore(
+              firestore,
+              decodedToken.uid,
+              decodedToken.email ||
+                "",
+              {
+                leagueId:
+                  body.leagueId,
+                emails:
+                  body.emails ||
+                  [],
+                phoneNumbers:
+                  body.phoneNumbers ||
+                  [],
+                personalMessage:
+                  body.personalMessage ||
+                  "",
+                joinLink:
+                  body.joinLink ||
+                  "",
+              }
+            );
+
+          sendJsonResponse(
+            res,
+            200,
+            result
+          );
+        } catch (error) {
+          console.error(error);
+          const mapped =
+            mapHttpsError(error);
+          sendHttpError(
+            res,
+            mapped.status,
+            mapped.message
+          );
+        }
+      }
+    );
+  }
+);
+
+exports.sendLeagueInviteSMS = onRequest(
+  {
+    region: "us-central1",
+    cors: APP_ALLOWED_ORIGINS,
+    secrets: [
+      TWILIO_ACCOUNT_SID,
+      TWILIO_AUTH_TOKEN,
+      TWILIO_PHONE_NUMBER,
+    ],
+  },
+  (req, res) => {
+    usernameChangeCors(
+      req,
+      res,
+      async () => {
+        if (req.method === "OPTIONS") {
+          res.status(204).send("");
+          return;
+        }
+
+        if (req.method !== "POST") {
+          sendHttpError(
+            res,
+            405,
+            "Method not allowed."
+          );
+          return;
+        }
+
+        try {
+          const decodedToken =
+            await verifyHttpAuth(req);
+          const body =
+            req.body?.data ||
+            req.body ||
+            {};
+
+          logger.info(
+            "sendLeagueInviteSMS function invoked",
+            {
+              hasAuth: Boolean(
+                decodedToken?.uid
+              ),
+              uid:
+                decodedToken?.uid ||
+                null,
+              leagueId:
+                body.leagueId ||
+                null,
+              hasPhoneNumber: Boolean(
+                body.phoneNumber
+              ),
+            }
+          );
+
+          let twilioConfig;
+
+          try {
+            twilioConfig = {
+              accountSid:
+                TWILIO_ACCOUNT_SID.value(),
+              authToken:
+                TWILIO_AUTH_TOKEN.value(),
+              fromNumber:
+                TWILIO_PHONE_NUMBER.value(),
+            };
+          } catch (secretError) {
+            logger.error(
+              "sendLeagueInviteSMS secret read failed",
+              {
+                message:
+                  secretError?.message,
+                stack: secretError?.stack,
+              }
+            );
+
+            throw new HttpsError(
+              "failed-precondition",
+              "SMS invitations are not configured yet. Contact support."
+            );
+          }
+
+          const result =
+            await sendLeagueInviteSMSCore(
+              firestore,
+              {
+                userId:
+                  decodedToken.uid,
+                userEmail:
+                  decodedToken.email ||
+                  "",
+                leagueId:
+                  body.leagueId,
+                phoneNumber:
+                  body.phoneNumber,
+                customMessage:
+                  body.customMessage ||
+                  "",
+                twilioConfig,
+              }
+            );
+
+          sendJsonResponse(
+            res,
+            200,
+            result
+          );
+        } catch (error) {
+          console.error(error);
+
+          if (error instanceof HttpsError) {
+            logger.error(
+              "sendLeagueInviteSMS http error",
+              {
+                code: error.code,
+                message:
+                  error.message,
+                stack: error.stack,
+              }
+            );
+          } else {
+            logger.error(
+              "sendLeagueInviteSMS unexpected http error",
+              {
+                message: error?.message,
+                stack: error?.stack,
+                code: error?.code,
+              }
+            );
+          }
+
+          const mapped =
+            mapHttpsError(error);
+          sendHttpError(
+            res,
+            mapped.status,
+            mapped.message
+          );
+        }
       }
     );
   }

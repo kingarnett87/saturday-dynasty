@@ -1,6 +1,9 @@
 /**
  * iOS/Capacitor network instrumentation.
- * Installs on import — must be the first module loaded from main.jsx.
+ * DISABLED by default — wraps window.fetch and can break Firebase Auth/Firestore.
+ *
+ * To enable for native debugging only, import this module before firebase.js:
+ *   import "./debug/networkProbe.js";
  */
 import { Capacitor } from "@capacitor/core";
 
@@ -145,8 +148,16 @@ function resolveRequestDetails(input, init) {
   };
 }
 
-function isFirebaseAuthUrl(url) {
-  return url.includes(FIREBASE_AUTH_HOST);
+function isCallableFunctionsUrl(url) {
+  return (
+    url.includes(
+      "cloudfunctions.net"
+    ) ||
+    url.includes(".run.app") ||
+    url.includes(
+      "cloudfunctions.googleapis.com"
+    )
+  );
 }
 
 function redactResponseBody(text) {
@@ -213,6 +224,9 @@ function installFetchProbe() {
     const timestamp = new Date().toISOString();
     const details = resolveRequestDetails(input, init);
     const isAuth = isFirebaseAuthUrl(details.url);
+    const isCallable = isCallableFunctionsUrl(
+      details.url
+    );
 
     const requestLog = {
       requestId,
@@ -222,11 +236,26 @@ function installFetchProbe() {
       headers: details.headers,
       bodyLength: details.bodyLength,
       origin: window.location.origin,
+      authorizationPresent: Boolean(
+        details.headers.Authorization ||
+          details.headers.authorization
+      ),
+      authorizationValueLength:
+        (
+          details.headers.Authorization ||
+          details.headers.authorization ||
+          ""
+        ).length,
     };
 
     if (isAuth) {
       console.log("==============================");
       console.log("FIREBASE AUTH REQUEST");
+      console.log("==============================");
+      console.log(requestLog);
+    } else if (isCallable) {
+      console.log("==============================");
+      console.log("FIREBASE CALLABLE REQUEST");
       console.log("==============================");
       console.log(requestLog);
     } else {
@@ -361,6 +390,14 @@ function scheduleFirebaseInitAudit() {
   }, 3000);
 }
 
+function shouldInstallNetworkProbe() {
+  if (import.meta.env.DEV) {
+    return true;
+  }
+
+  return Capacitor.isNativePlatform();
+}
+
 function installNetworkProbe() {
   console.log(`${LOG} installing network probe`);
 
@@ -372,4 +409,14 @@ function installNetworkProbe() {
   console.log(`${LOG} network probe ready`);
 }
 
-installNetworkProbe();
+// Opt-in only. Do not auto-install from main.jsx.
+export function installNetworkProbeIfEnabled() {
+  if (!shouldInstallNetworkProbe()) {
+    console.log(
+      `${LOG} skipped`
+    );
+    return;
+  }
+
+  installNetworkProbe();
+}

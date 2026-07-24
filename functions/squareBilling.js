@@ -26,7 +26,7 @@ const {
 function getSquareEnvironment() {
   const env =
     process.env.SQUARE_ENVIRONMENT ||
-    "sandbox";
+    "production";
 
   return env === "production"
     ? Environment.Production

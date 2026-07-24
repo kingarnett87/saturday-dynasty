@@ -1,18 +1,7 @@
 import {
-  getFunctions,
-  httpsCallable,
-} from "firebase/functions";
-
-import { app } from "../firebase";
-
-const REGION = "us-central1";
-
-function getInviteFunctions() {
-  return getFunctions(
-    app,
-    REGION
-  );
-}
+  sendLeagueInviteSMSCallable,
+  sendLeagueInvitesCallable,
+} from "./callableFunctions";
 
 export function buildInviteLink(
   leagueCode
@@ -70,19 +59,77 @@ export function buildInvitationMessage({
   return lines.join("\n");
 }
 
-export function buildSmsInvitationBody(
-  options
-) {
-  const fullMessage =
-    buildInvitationMessage(
-      options
-    );
+export function buildSmsInvitationBody({
+  leagueName,
+  leagueCode,
+  customMessage = "",
+}) {
+  const lines = [
+    "🏈 You're invited to join my Saturday Dynasty league!",
+    "",
+    "League:",
+    leagueName ||
+      "Saturday Dynasty League",
+    "",
+    "League Code:",
+    leagueCode || "",
+    "",
+    "Join:",
+    "https://saturdaydynasty.com/join",
+  ];
 
-  if (fullMessage.length <= 320) {
-    return fullMessage;
+  const trimmedMessage =
+    String(
+      customMessage || ""
+    ).trim();
+
+  if (trimmedMessage) {
+    lines.push("", trimmedMessage);
   }
 
-  return `${fullMessage.slice(0, 317)}...`;
+  const body = lines.join("\n");
+
+  if (body.length <= 1600) {
+    return body;
+  }
+
+  return `${body.slice(0, 1597)}...`;
+}
+
+export function parseUsPhoneNumber(
+  value = ""
+) {
+  const digits = String(value)
+    .trim()
+    .replace(/\D/g, "");
+
+  if (digits.length === 10) {
+    return `+1${digits}`;
+  }
+
+  if (
+    digits.length === 11 &&
+    digits.startsWith("1")
+  ) {
+    return `+${digits}`;
+  }
+
+  return null;
+}
+
+export function isValidUsPhoneNumber(
+  value = ""
+) {
+  const normalized =
+    parseUsPhoneNumber(value);
+
+  if (!normalized) {
+    return false;
+  }
+
+  return /^\+1[2-9]\d{9}$/.test(
+    normalized
+  );
 }
 
 export function parseRecipientList(
@@ -173,24 +220,260 @@ export async function sendLeagueInvites({
   emails = [],
   phoneNumbers = [],
   personalMessage = "",
+  joinLink = "",
 }) {
-  const functions =
-    getInviteFunctions();
-  const sendInvites =
-    httpsCallable(
-      functions,
-      "sendLeagueInvites"
-    );
+  return sendLeagueInvitesCallable({
+    leagueId,
+    emails,
+    phoneNumbers,
+    personalMessage,
+    joinLink,
+  });
+}
 
-  const result =
-    await sendInvites({
-      leagueId,
-      emails,
-      phoneNumbers,
-      personalMessage,
-    });
+export function mapEmailInviteError(
+  error
+) {
+  console.error(
+    "[sendLeagueInvites] error",
+    {
+      code: error?.code ?? null,
+      message:
+        error?.message ?? null,
+    },
+    error
+  );
 
-  return result.data;
+  const code = String(
+    error?.code || ""
+  ).replace("functions/", "");
+  let message =
+    error?.message || "";
+
+  if (
+    !code &&
+    message
+  ) {
+    const lowerMessage =
+      message.toLowerCase();
+
+    if (
+      lowerMessage.includes(
+        "authentication is required"
+      ) ||
+      lowerMessage.includes(
+        "invalid authentication token"
+      )
+    ) {
+      return "Please sign in to send email invitations.";
+    }
+
+    if (
+      lowerMessage.includes(
+        "api key"
+      ) ||
+      lowerMessage.includes(
+        "resend api key"
+      )
+    ) {
+      return "Email service is not configured yet. Add a valid Resend API key in Firebase secrets.";
+    }
+
+    if (
+      lowerMessage.includes("pro")
+    ) {
+      return "Email invitations require a Pro owner plan or higher.";
+    }
+
+    return message;
+  }
+
+  if (
+    message.toLowerCase() ===
+      "internal" ||
+    message === "INTERNAL"
+  ) {
+    message = "";
+  }
+
+  switch (code) {
+    case "invalid-argument":
+      return (
+        message ||
+        "Enter at least one valid email address."
+      );
+    case "permission-denied":
+      return (
+        message ||
+        "Email invitations require a Pro owner plan or higher."
+      );
+    case "not-found":
+      return (
+        message || "League not found."
+      );
+    case "failed-precondition":
+      return (
+        message ||
+        "Sending these invitations would exceed your league member limit."
+      );
+    case "unauthenticated":
+      return (
+        message ||
+        "Please sign in to send email invitations."
+      );
+    default:
+      return (
+        message ||
+        "Unable to send email invitations. Please try again."
+      );
+  }
+}
+
+export function mapSmsInviteError(
+  error
+) {
+  console.error(
+    "[sendLeagueInviteSMS] callable error",
+    {
+      code: error?.code ?? null,
+      message:
+        error?.message ?? null,
+      details: error?.details ?? null,
+      customData:
+        error?.customData ?? null,
+    },
+    error
+  );
+
+  const code = String(
+    error?.code || ""
+  ).replace("functions/", "");
+  let message =
+    error?.message || "";
+
+  if (
+    !code &&
+    message
+  ) {
+    const lowerMessage =
+      message.toLowerCase();
+
+    if (
+      lowerMessage.includes(
+        "authentication is required"
+      ) ||
+      lowerMessage.includes(
+        "invalid authentication token"
+      )
+    ) {
+      return "Please sign in to send SMS invitations.";
+    }
+
+    if (
+      lowerMessage.includes(
+        "elite"
+      )
+    ) {
+      return "SMS invitations are available with an active Elite subscription.";
+    }
+
+    if (
+      lowerMessage.includes(
+        "daily sms limit"
+      )
+    ) {
+      return message;
+    }
+
+    if (
+      lowerMessage.includes(
+        "valid us phone"
+      )
+    ) {
+      return "Please enter a valid US phone number.";
+    }
+
+    return message;
+  }
+
+  if (
+    message.toLowerCase() ===
+      "internal" ||
+    message === "INTERNAL"
+  ) {
+    message = "";
+  }
+
+  if (
+    typeof error?.details ===
+      "string" &&
+    error.details.trim()
+  ) {
+    message = error.details;
+  }
+
+  switch (code) {
+    case "invalid-argument":
+      return (
+        message ||
+        "Please enter a valid US phone number."
+      );
+    case "permission-denied":
+      if (
+        message
+          .toLowerCase()
+          .includes("elite")
+      ) {
+        return "SMS invitations are available with an active Elite subscription.";
+      }
+
+      return (
+        message ||
+        "You do not have permission to send invitations for this league."
+      );
+    case "resource-exhausted":
+      return (
+        message ||
+        "Daily SMS limit reached. Try again tomorrow."
+      );
+    case "not-found":
+      return (
+        message || "League not found."
+      );
+    case "unauthenticated":
+      return (
+        message ||
+        "Please sign in to send SMS invitations."
+      );
+    case "failed-precondition":
+      return (
+        message ||
+        "SMS invitations are not available right now."
+      );
+    case "internal":
+    case "unavailable":
+      return (
+        message ||
+        "The SMS service returned an unexpected error. Check the browser console and Cloud Functions logs."
+      );
+    default:
+      return (
+        message ||
+        "Unable to send SMS invitation. Please try again."
+      );
+  }
+}
+
+export async function sendLeagueInviteSMS({
+  leagueId,
+  phoneNumber,
+  customMessage = "",
+}) {
+  return sendLeagueInviteSMSCallable({
+    leagueId,
+    phoneNumber,
+    customMessage,
+  });
 }
 
 export async function copyToClipboard(

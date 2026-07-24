@@ -9,6 +9,7 @@ import {
   indexedDBLocalPersistence,
 } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
+import { getFunctions } from "firebase/functions";
 import { Capacitor } from "@capacitor/core";
 
 const firebaseConfig = {
@@ -68,3 +69,42 @@ export { app };
 export const auth =
   createFirebaseAuth(app);
 export const db = getFirestore(app);
+export const functions = getFunctions(
+  app,
+  "us-central1"
+);
+
+if (import.meta.env.DEV) {
+  const appCount =
+    getApps().length;
+
+  console.log(
+    "[firebase] single app init",
+    {
+      appCount,
+      projectId:
+        app.options.projectId,
+      authDomain:
+        app.options.authDomain,
+      authUsesSameApp:
+        auth.app === app,
+      firestoreUsesSameApp:
+        db.app === app,
+      functionsUsesSameApp:
+        functions.app === app,
+    }
+  );
+
+  if (appCount !== 1) {
+    console.warn(
+      "[firebase] expected exactly one Firebase app",
+      {
+        appCount,
+        appNames: getApps().map(
+          (firebaseApp) =>
+            firebaseApp.name
+        ),
+      }
+    );
+  }
+}

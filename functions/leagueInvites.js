@@ -69,6 +69,7 @@ async function sendEmail({
   to,
   subject,
   html,
+  replyTo = null,
 }) {
   const apiKey =
     process.env.RESEND_API_KEY;
@@ -99,6 +100,9 @@ async function sendEmail({
         to: [to],
         subject,
         html,
+        ...(replyTo
+          ? { reply_to: replyTo }
+          : {}),
       }),
     }
   );
@@ -106,65 +110,33 @@ async function sendEmail({
   if (!response.ok) {
     const errorBody =
       await response.text();
-    throw new Error(
-      `Email send failed (${response.status}): ${errorBody}`
-    );
-  }
+    let resendMessage = errorBody;
 
-  return response.json();
-}
+    try {
+      const parsed = JSON.parse(errorBody);
+      resendMessage =
+        parsed?.message ||
+        errorBody;
+    } catch {
+      // keep raw body
+    }
 
-async function sendSms({
-  to,
-  body,
-}) {
-  const accountSid =
-    process.env.TWILIO_ACCOUNT_SID;
-  const authToken =
-    process.env.TWILIO_AUTH_TOKEN;
-  const fromNumber =
-    process.env.TWILIO_FROM_NUMBER;
+    if (
+      response.status === 401 &&
+      String(resendMessage)
+        .toLowerCase()
+        .includes("api key")
+    ) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Email service is not configured. Update the Resend API key in Firebase secrets."
+      );
+    }
 
-  if (
-    !accountSid ||
-    !authToken ||
-    !fromNumber
-  ) {
     throw new HttpsError(
       "failed-precondition",
-      "SMS invitations are not configured yet. Contact support."
-    );
-  }
-
-  const credentials = Buffer.from(
-    `${accountSid}:${authToken}`
-  ).toString("base64");
-
-  const params =
-    new URLSearchParams({
-      To: to,
-      From: fromNumber,
-      Body: body,
-    });
-
-  const response = await fetch(
-    `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${credentials}`,
-        "Content-Type":
-          "application/x-www-form-urlencoded",
-      },
-      body: params.toString(),
-    }
-  );
-
-  if (!response.ok) {
-    const errorBody =
-      await response.text();
-    throw new Error(
-      `SMS send failed (${response.status}): ${errorBody}`
+      resendMessage ||
+        `Email send failed (${response.status}).`
     );
   }
 
@@ -216,56 +188,6 @@ function normalizeEmailList(
   ];
 }
 
-function normalizePhoneList(
-  phoneNumbers = []
-) {
-  return [
-    ...new Set(
-      (Array.isArray(phoneNumbers)
-        ? phoneNumbers
-        : []
-      )
-        .map((entry) =>
-          String(entry || "").replace(
-            /[^\d+]/g,
-            ""
-          )
-        )
-        .filter(
-          (entry) =>
-            entry.length >= 10
-        )
-    ),
-  ];
-}
-
-function buildSmsBody({
-  leagueName,
-  ownerName,
-  leagueCode,
-  joinLink,
-  personalMessage,
-}) {
-  const lines = [
-    `Join "${leagueName}" on Saturday Dynasty.`,
-    `Code: ${leagueCode}`,
-    joinLink
-      ? `Link: ${joinLink}`
-      : null,
-    personalMessage?.trim()
-      ? `${ownerName}: ${personalMessage.trim()}`
-      : null,
-  ].filter(Boolean);
-
-  const body = lines.join(" ");
-
-  if (body.length <= 320) {
-    return body;
-  }
-
-  return `${body.slice(0, 317)}...`;
-}
-
 async function sendLeagueInvitesCore(
   firestore,
   userId,
@@ -287,19 +209,29 @@ async function sendLeagueInvitesCore(
 
   const normalizedEmails =
     normalizeEmailList(emails);
-  const normalizedPhones =
-    normalizePhoneList(
-      phoneNumbers
-    );
+  const phoneNumbersProvided =
+    Array.isArray(phoneNumbers)
+      ? phoneNumbers.filter(
+          (entry) =>
+            String(entry || "").trim()
+        )
+      : [];
 
   if (
-    normalizedEmails.length ===
-      0 &&
-    normalizedPhones.length === 0
+    phoneNumbersProvided.length > 0
   ) {
     throw new HttpsError(
       "invalid-argument",
-      "Provide at least one email address or phone number."
+      "Use sendLeagueInviteSMS for text invitations."
+    );
+  }
+
+  if (
+    normalizedEmails.length === 0
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Provide at least one email address."
     );
   }
 
@@ -359,16 +291,6 @@ async function sendLeagueInvitesCore(
     );
   }
 
-  if (
-    normalizedPhones.length > 0 &&
-    !inviteAccess.canSendTextInvites
-  ) {
-    throw new HttpsError(
-      "permission-denied",
-      "SMS invitations require an Elite owner plan."
-    );
-  }
-
   const memberCount = Array.isArray(
     league.members
   )
@@ -378,8 +300,7 @@ async function sendLeagueInvitesCore(
     Number(league.memberLimit) ||
     75;
   const inviteTotal =
-    normalizedEmails.length +
-    normalizedPhones.length;
+    normalizedEmails.length;
 
   if (
     memberLimit < 999999 &&
@@ -409,13 +330,13 @@ async function sendLeagueInvitesCore(
     )}`;
 
   let emailsSent = 0;
-  let smsSent = 0;
   const failures = [];
 
   for (const email of normalizedEmails) {
     try {
       await sendEmail({
         to: email,
+        replyTo: userEmail || null,
         subject: `You're invited to ${leagueName} on Saturday Dynasty`,
         html: buildInviteEmailHtml(
           {
@@ -440,35 +361,7 @@ async function sendLeagueInvitesCore(
     }
   }
 
-  for (const phone of normalizedPhones) {
-    try {
-      await sendSms({
-        to: phone,
-        body: buildSmsBody({
-          leagueName,
-          ownerName,
-          leagueCode,
-          joinLink:
-            resolvedJoinLink,
-          personalMessage,
-        }),
-      });
-      smsSent += 1;
-    } catch (error) {
-      failures.push({
-        target: phone,
-        channel: "sms",
-        message:
-          error.message ||
-          "SMS failed",
-      });
-    }
-  }
-
-  if (
-    emailsSent === 0 &&
-    smsSent === 0
-  ) {
+  if (emailsSent === 0) {
     throw new HttpsError(
       "internal",
       failures[0]?.message ||
@@ -478,7 +371,7 @@ async function sendLeagueInvitesCore(
 
   return {
     emailsSent,
-    smsSent,
+    smsSent: 0,
     failures,
   };
 }

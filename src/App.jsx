@@ -58,6 +58,7 @@ import ChampionshipPrizesOnboarding from "./pages/ChampionshipPrizesOnboarding";
 import OfficialTeamSelectionRedirect from "./pages/OfficialTeamSelectionRedirect";
 import OfficialScoring from "./pages/OfficialScoring";
 import OfficialFAQ from "./pages/OfficialFAQ";
+import SquareDiagnostic from "./pages/SquareDiagnostic";
 
 import ProtectedRoute from "./components/ProtectedRoute";
 
@@ -103,6 +104,11 @@ function App() {
         <Route
           path="/refunds"
           element={<RefundPolicy />}
+        />
+
+        <Route
+          path="/square-diagnostic"
+          element={<SquareDiagnostic />}
         />
 
         <Route

@@ -3,6 +3,6 @@ export const APP_CONFIG = {
   // When true, subscription beta/live follows admin system mode (settings/system).
   BETA_MODE: false,
   SQUARE_ENABLED: true,
-  SQUARE_ENVIRONMENT: "sandbox",
+  SQUARE_ENVIRONMENT: "production",
   FOUNDING_OWNER_PROMO_ENABLED: true,
 };

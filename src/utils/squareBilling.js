@@ -25,28 +25,36 @@ const REGION = "us-central1";
 
 const SQUARE_CATALOG = {
   basic: {
-    productId: SQUARE_PRODUCTS.BASIC,
+    productId:
+      SQUARE_PRODUCTS.BASIC
+        .subscriptionPlanVariationId,
     name: "Basic Owner",
     priceLabel: "$5/year",
     amountCents: 500,
     interval: "year",
   },
   premium: {
-    productId: SQUARE_PRODUCTS.PREMIUM,
+    productId:
+      SQUARE_PRODUCTS.PREMIUM
+        .subscriptionPlanVariationId,
     name: "Premium Owner",
     priceLabel: "$15/year",
     amountCents: 1500,
     interval: "year",
   },
   pro: {
-    productId: SQUARE_PRODUCTS.PRO,
+    productId:
+      SQUARE_PRODUCTS.PRO
+        .subscriptionPlanVariationId,
     name: "Pro Owner",
     priceLabel: "$25/year",
     amountCents: 2500,
     interval: "year",
   },
   elite: {
-    productId: SQUARE_PRODUCTS.ELITE,
+    productId:
+      SQUARE_PRODUCTS.ELITE
+        .subscriptionPlanVariationId,
     name: "Elite Owner",
     priceLabel: "$50/year",
     amountCents: 5000,
