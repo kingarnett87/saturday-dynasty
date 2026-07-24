@@ -47,6 +47,17 @@ import {
   hasCompleteTeamPicks,
 } from "../utils/leagueTypes";
 import {
+  isWeeklyPickLeague,
+} from "../utils/memberJoinScoring";
+import {
+  getWeeklyPickLockMessage,
+} from "../utils/weeklyPickLock";
+import {
+  getWaitingForEligibilityMessage,
+  isMemberWaitingForEligibility,
+  validatePickSubmission,
+} from "../utils/pickSubmissionValidation";
+import {
   isFlagshipLeague,
   confirmOfficialLeaguePicks,
   rememberOfficialLeagueId,
@@ -60,6 +71,9 @@ import OfficialLeagueBadge from "../components/OfficialLeagueBadge";
 import {
   isLeagueSuspended,
 } from "../utils/leagueModeration";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
 
 import {
   SEC,
@@ -346,7 +360,12 @@ export default function TeamSelection() {
       }
     } catch (error) {
       console.error(error);
-      setMessage(error.message);
+      setMessage(
+        getUserFacingError(
+          error,
+          "Unable to load your team selections."
+        )
+      );
     }
 
     setLoading(false);
@@ -555,7 +574,12 @@ export default function TeamSelection() {
       }
     } catch (error) {
       console.error(error);
-      setMessage(error.message);
+      setMessage(
+        getUserFacingError(
+          error,
+          "Unable to load your team selections."
+        )
+      );
     }
   };
 
@@ -656,6 +680,31 @@ export default function TeamSelection() {
       return;
     }
 
+    const submissionValidation =
+      validatePickSubmission({
+        league,
+        memberData,
+        currentWeek,
+        mode,
+        rosterPickOverride:
+          rosterPickOverrideSetting,
+        now,
+        isAdmin,
+        conferenceLocked,
+        armyNavyLocked,
+        changingConferencePicks:
+          !conferenceLocked,
+        changingArmyNavy:
+          !armyNavyLocked,
+      });
+
+    if (!submissionValidation.allowed) {
+      setMessage(
+        submissionValidation.message
+      );
+      return;
+    }
+
     const rosterOpen =
       isRosterEditable(
         mode,
@@ -663,6 +712,24 @@ export default function TeamSelection() {
         currentWeek,
         rosterPickOverrideSetting
       );
+
+    if (
+      !conferenceLocked &&
+      !rosterOpen &&
+      isWeeklyPickLeague(league)
+    ) {
+      setMessage(
+        getWeeklyPickLockMessage({
+          mode,
+          currentWeek,
+          rosterPickOverride:
+            rosterPickOverrideSetting,
+          now,
+          isLocked: true,
+        })
+      );
+      return;
+    }
 
     if (
       !conferenceLocked &&
@@ -816,8 +883,37 @@ export default function TeamSelection() {
     isLeagueSuspended(league) &&
     !isAdmin;
 
+  const isWeeklyPick =
+    isWeeklyPickLeague(league);
+  const waitingForEligibility =
+    isMemberWaitingForEligibility({
+      memberData,
+      currentWeek,
+      league,
+    });
+  const waitingForEligibilityMessage =
+    getWaitingForEligibilityMessage({
+      memberData,
+      currentWeek,
+      league,
+    });
+  const weeklyPickLockMessage =
+    isWeeklyPick &&
+    !rosterOpen &&
+    !waitingForEligibility
+      ? getWeeklyPickLockMessage({
+          mode,
+          currentWeek,
+          rosterPickOverride:
+            rosterPickOverrideSetting,
+          now,
+          isLocked: true,
+        })
+      : null;
+
   const teamsEditable =
     !isAdminView &&
+    !waitingForEligibility &&
     rosterOpen &&
     !leagueSuspended &&
     !conferenceLocked &&
@@ -825,6 +921,7 @@ export default function TeamSelection() {
       !seasonLongPicksLocked);
   const tiebreakerEditable =
     !isAdminView &&
+    !waitingForEligibility &&
     !armyNavyLocked &&
     !leagueSuspended &&
     (isFlagship
@@ -893,6 +990,36 @@ export default function TeamSelection() {
         {leagueSuspended && (
           <div className="sd-alert sd-alert--warning">
             This league is currently suspended pending review.
+          </div>
+        )}
+
+        {waitingForEligibilityMessage && (
+          <div className="sd-alert sd-alert--info">
+            {waitingForEligibilityMessage}
+          </div>
+        )}
+
+        {weeklyPickLockMessage && (
+          <div className="sd-alert sd-alert--warning">
+            {weeklyPickLockMessage
+              .split("\n")
+              .map((line, index) => (
+                <p
+                  key={line}
+                  style={
+                    index > 0
+                      ? {
+                          margin:
+                            "8px 0 0",
+                        }
+                      : {
+                          margin: 0,
+                        }
+                  }
+                >
+                  {line}
+                </p>
+              ))}
           </div>
         )}
 
@@ -968,6 +1095,8 @@ export default function TeamSelection() {
           </p>
         </Card>
 
+        {!waitingForEligibility ? (
+        <div className="sd-stack">
         <Card title="Conference Picks">
           <div className="sd-stack">
             <ConferenceSelect
@@ -1074,6 +1203,8 @@ export default function TeamSelection() {
             </div>
           </div>
         </Card>
+        </div>
+        ) : null}
 
         {showSaveButton && (
           <Button
@@ -1086,6 +1217,7 @@ export default function TeamSelection() {
         )}
 
         {!teamsEditable &&
+          !waitingForEligibility &&
           !allSelectionsFinalMessage && (
           <p className="sd-text sd-text--muted">
             {conferenceLocked

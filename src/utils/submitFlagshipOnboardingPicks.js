@@ -21,6 +21,17 @@ import {
   ensureOfficialLeagueMembership,
 } from "./flagshipLeague";
 import { isBetaMode } from "./systemMode";
+import { logOnboardingFirestoreOperation } from "./onboardingFirestoreLog";
+
+function logFirestoreOperation(
+  step,
+  details
+) {
+  logOnboardingFirestoreOperation(
+    step,
+    details
+  );
+}
 
 export async function submitFlagshipOnboardingPicks({
   leagueId,
@@ -50,10 +61,24 @@ export async function submitFlagshipOnboardingPicks({
     );
   }
 
-  await ensureOfficialLeagueMembership({
-    uid,
-    email,
-  });
+  logFirestoreOperation(
+    "STEP 1 ensureOfficialLeagueMembership (delegated)",
+    {
+      operation: "ensureOfficialLeagueMembership",
+      collectionPath: "leagues",
+      documentPath: `leagues/${leagueId}/members/${uid}`,
+      uid,
+      payload: { leagueId, email },
+    }
+  );
+
+  await ensureOfficialLeagueMembership(
+    {
+      uid,
+      email,
+    },
+    { leagueId }
+  );
 
   const memberRef = doc(
     db,
@@ -63,12 +88,44 @@ export async function submitFlagshipOnboardingPicks({
     uid
   );
 
-  const existingMember =
-    await getDoc(memberRef);
-  const existingData =
-    existingMember.exists()
+  const memberCollectionPath = `leagues/${leagueId}/members`;
+  const memberDocumentPath = `${memberCollectionPath}/${uid}`;
+
+  logFirestoreOperation(
+    "STEP 2 getDoc existing member before pick write",
+    {
+      operation: "getDoc",
+      collectionPath: memberCollectionPath,
+      documentPath: memberDocumentPath,
+      uid,
+      payload: null,
+    }
+  );
+
+  let existingMember;
+  let existingData = {};
+
+  try {
+    existingMember = await getDoc(memberRef);
+    existingData = existingMember.exists()
       ? existingMember.data()
       : {};
+  } catch (error) {
+    console.error(
+      "[ONBOARDING] STEP 2 getDoc existing member failed",
+      {
+        code: error?.code,
+        message: error?.message,
+        collectionPath: memberCollectionPath,
+        documentPath: memberDocumentPath,
+        uid,
+      }
+    );
+    throw new Error(
+      error?.message ||
+        "Unable to read your league membership."
+    );
+  }
 
   const pickLockOptions = {
     mode,
@@ -139,6 +196,17 @@ export async function submitFlagshipOnboardingPicks({
     );
   }
 
+  logFirestoreOperation(
+    "STEP 3 setDoc member picks",
+    {
+      operation: "setDoc",
+      collectionPath: memberCollectionPath,
+      documentPath: memberDocumentPath,
+      uid,
+      payload,
+    }
+  );
+
   try {
     await setDoc(
       doc(
@@ -153,8 +221,15 @@ export async function submitFlagshipOnboardingPicks({
     );
   } catch (error) {
     console.error(
-      "[ONBOARDING] member pick write failed",
-      error
+      "[ONBOARDING] STEP 3 setDoc member picks failed",
+      {
+        code: error?.code,
+        message: error?.message,
+        collectionPath: memberCollectionPath,
+        documentPath: memberDocumentPath,
+        uid,
+        payload,
+      }
     );
     throw new Error(
       error?.message ||
@@ -162,15 +237,38 @@ export async function submitFlagshipOnboardingPicks({
     );
   }
 
+  logFirestoreOperation(
+    "STEP 4 getUsernameForUser (getDoc users/{uid})",
+    {
+      operation: "getDoc",
+      collectionPath: "users",
+      documentPath: `users/${uid}`,
+      uid,
+      payload: null,
+    }
+  );
+
   const username =
     await getUsernameForUser(
       uid,
       email
     );
 
+  logFirestoreOperation(
+    "STEP 5 addLeagueActivity pick_update (addDoc, non-fatal)",
+    {
+      operation: "addDoc",
+      collectionPath: `leagues/${leagueId}/activity`,
+      documentPath: `leagues/${leagueId}/activity/{autoId}`,
+      uid,
+      payload: {
+        type: "pick_update",
+        username,
+      },
+    }
+  );
+
   await addLeagueActivity(
-    leagueId,
-    "pick_update",
     username,
     isBetaMode(mode)
       ? "Saved full season team selections"
@@ -178,6 +276,20 @@ export async function submitFlagshipOnboardingPicks({
   );
 
   if (!armyNavyLocked) {
+    logFirestoreOperation(
+      "STEP 6 addLeagueActivity army_navy_updated (addDoc, non-fatal)",
+      {
+        operation: "addDoc",
+        collectionPath: `leagues/${leagueId}/activity`,
+        documentPath: `leagues/${leagueId}/activity/{autoId}`,
+        uid,
+        payload: {
+          type: "army_navy_updated",
+          username,
+        },
+      }
+    );
+
     await addLeagueActivity(
       leagueId,
       "army_navy_updated",
@@ -185,6 +297,17 @@ export async function submitFlagshipOnboardingPicks({
       "Updated Army/Navy prediction"
     );
   }
+
+  logFirestoreOperation(
+    "STEP 7 confirmOfficialLeaguePicks (delegated)",
+    {
+      operation: "confirmOfficialLeaguePicks",
+      collectionPath: "users",
+      documentPath: `users/${uid}`,
+      uid,
+      payload: { leagueId, mode },
+    }
+  );
 
   await confirmOfficialLeaguePicks(
     uid,

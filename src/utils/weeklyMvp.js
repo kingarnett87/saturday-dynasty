@@ -6,7 +6,9 @@ export function selectWeeklyMVPs(
   members,
   processedWeek
 ) {
-  if (!processedWeek) {
+  const week = Number(processedWeek);
+
+  if (!Number.isFinite(week) || week < 0) {
     return null;
   }
 
@@ -45,7 +47,7 @@ export function selectWeeklyMVPs(
   }
 
   return {
-    week: Number(processedWeek),
+    week,
     points: highestPoints,
     winners,
   };

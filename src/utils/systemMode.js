@@ -1,8 +1,11 @@
 import { clampSeasonWeek } from "./seasonConfig";
+import { APP_CONFIG } from "../config/appConfig";
 
 export const DEFAULT_SYSTEM_SETTINGS =
   {
-    mode: "beta",
+    mode: APP_CONFIG.BETA_MODE
+      ? "beta"
+      : "live",
     currentWeek: 1,
     armyNavyLocked: false,
     rosterPickOverride: "auto",

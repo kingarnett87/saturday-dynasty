@@ -74,8 +74,14 @@ export async function fetchWeeklyScoresForUser(
   return scores;
 }
 
+import {
+  getMemberJoinedWeek,
+  isWeekEligibleForMember,
+} from "./memberJoinScoring";
+
 export function buildWeeklyScoreTotalsMap(
-  scoreDocs
+  scoreDocs,
+  membersById = null
 ) {
   const totals = new Map();
 
@@ -84,6 +90,21 @@ export function buildWeeklyScoreTotalsMap(
 
     if (!userId) {
       continue;
+    }
+
+    if (membersById) {
+      const memberData =
+        membersById.get(userId);
+
+      if (
+        memberData &&
+        !isWeekEligibleForMember(
+          score.week,
+          memberData
+        )
+      ) {
+        continue;
+      }
     }
 
     totals.set(
@@ -97,7 +118,8 @@ export function buildWeeklyScoreTotalsMap(
 }
 
 export async function getWeeklyScoreTotalsForLeague(
-  leagueId
+  leagueId,
+  membersById = null
 ) {
   try {
     const scores =
@@ -106,7 +128,8 @@ export async function getWeeklyScoreTotalsForLeague(
       );
 
     return buildWeeklyScoreTotalsMap(
-      scores
+      scores,
+      membersById
     );
   } catch (error) {
     console.warn(

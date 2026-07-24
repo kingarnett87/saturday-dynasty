@@ -25,6 +25,9 @@ import { useSignOut } from "../components/auth/SignOutProvider";
 import { Button, Card, Badge, StatCard } from "../components/ui";
 import Logo from "../components/common/Logo";
 import AppLoading from "../components/common/AppLoading";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
 
 import {
   getEffectivePlanLimits,
@@ -207,7 +210,10 @@ export default function Profile() {
         console.error(error);
 
         setMessage(
-          error.message
+          getUserFacingError(
+            error,
+            "Unable to send verification email."
+          )
         );
       }
     };
@@ -236,7 +242,10 @@ export default function Profile() {
         console.error(error);
 
         setMessage(
-          error.message
+          getUserFacingError(
+            error,
+            "Unable to send verification email."
+          )
         );
       }
     };
@@ -422,7 +431,9 @@ export default function Profile() {
             {auth.currentUser?.emailVerified && (
               <span className="sd-achievement sd-achievement--premium">✅ Verified</span>
             )}
-            <span className="sd-achievement sd-achievement--premium">🚧 More coming soon</span>
+            <span className="sd-achievement sd-achievement--premium">
+              More achievements unlock as the season progresses
+            </span>
           </div>
         </Card>
 
@@ -556,21 +567,23 @@ export default function Profile() {
         </Card>
 
         <Card title="Career Stats">
-          <Badge variant="navy">🚧 Coming Soon</Badge>
+          <p className="sd-text sd-text--muted">
+            Detailed career stats and season history will appear here as the platform grows.
+          </p>
           <div className="sd-achievement-grid" style={{ marginTop: "var(--sd-space-md)" }}>
             <span className="sd-achievement">🏆 League Champion</span>
             <span className="sd-achievement">🔥 Streak</span>
             <span className="sd-achievement">⭐ Founder</span>
             <span className="sd-achievement">👑 MVP Leader</span>
           </div>
-          <div className="sd-row" style={{ marginTop: "var(--sd-space-md)" }}>
-            <Button variant="secondary" disabled>
-              Change Password (Coming Soon)
-            </Button>
-            <Button variant="danger" disabled>
-              Delete Account (Coming Soon)
-            </Button>
-          </div>
+          <p className="sd-text sd-text--sm sd-text--muted" style={{ marginTop: "var(--sd-space-md)" }}>
+            To reset your password, use Forgot Password on the login screen.
+            To delete your account, contact{" "}
+            <a href="mailto:support@saturdaydynasty.app">
+              support@saturdaydynasty.app
+            </a>
+            .
+          </p>
         </Card>
 
         {message && (

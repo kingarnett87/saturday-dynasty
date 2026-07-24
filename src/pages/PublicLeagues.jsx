@@ -7,10 +7,6 @@ import {
   query,
   where,
   getDocs,
-  updateDoc,
-  doc,
-  setDoc,
-  arrayUnion
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
@@ -35,10 +31,19 @@ import {
   isUserLeagueMember,
   resolveLeagueMemberAction,
 } from "../utils/leagueMembership";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
+import {
+  joinLeagueForUser,
+} from "../utils/pendingLeagueInvite";
+import { useSystemMode } from "../hooks/useSystemMode";
 
 export default function PublicLeagues() {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { currentWeek, mode } =
+    useSystemMode();
   const currentUser =
     user ?? auth.currentUser;
 
@@ -101,7 +106,10 @@ export default function PublicLeagues() {
       } catch (error) {
         console.error(error);
         setMessage(
-          error.message
+          getUserFacingError(
+            error,
+            "Unable to load public leagues."
+          )
         );
       }
 
@@ -131,67 +139,12 @@ export default function PublicLeagues() {
     }
 
     try {
-      const memberCount =
-        league.members?.length || 0;
-
-      const memberLimit =
-        league.memberLimit || 75;
-
-      if (
-        memberCount >= memberLimit
-      ) {
-        setMessage(
-          "This league is full."
-        );
-        return;
-      }
-
-      await updateDoc(
-        doc(
-          db,
-          "leagues",
-          league.id
-        ),
-        {
-          members: arrayUnion(
-            currentUser.email
-          ),
-        }
-      );
-
-      await setDoc(
-        doc(
-          db,
-          "leagues",
-          league.id,
-          "members",
-          currentUser.uid
-        ),
-        {
-          email:
-            currentUser.email,
-          username:
-            await getUsernameForUser(
-              currentUser.uid,
-              "Player"
-            ),
-          totalPoints: 0,
-        },
-        { merge: true }
-      );
-
-      const username =
-        await getUsernameForUser(
-          currentUser.uid,
-          "Player"
-        );
-
-      await addLeagueActivity(
-        league.id,
-        "member_joined",
-        username,
-        "Joined the league"
-      );
+      await joinLeagueForUser({
+        league,
+        user: currentUser,
+        currentWeek,
+        mode,
+      });
 
       setMessage(
         `Successfully joined ${league.leagueName}!`
@@ -204,7 +157,12 @@ export default function PublicLeagues() {
       }, 1000);
     } catch (error) {
       console.error(error);
-      setMessage(error.message);
+      setMessage(
+        getUserFacingError(
+          error,
+          "Unable to join this league."
+        )
+      );
     }
   };
 

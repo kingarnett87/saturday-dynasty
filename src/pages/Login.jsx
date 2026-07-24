@@ -9,7 +9,8 @@ import {
 } from "firebase/auth";
 
 import {
-  useNavigate
+  useNavigate,
+  useLocation,
 } from "react-router-dom";
 
 import { auth } from "../firebase";
@@ -17,24 +18,23 @@ import Logo from "../components/common/Logo";
 import {
   resolveLoginEmail,
 } from "../utils/resolveLoginEmail";
+import {
+  savePendingLeagueInvite,
+} from "../utils/pendingLeagueInvite";
+import {
+  devLog,
+  logError,
+} from "../utils/logger";
+import {
+  getAuthErrorMessage,
+  getUserFacingError,
+} from "../utils/userFacingError";
 
 function logFirebaseAuthError(
   label,
   err
 ) {
-  console.error(
-    label,
-    {
-      code: err?.code ?? null,
-      message:
-        err?.message ?? null,
-      customData:
-        err?.customData ?? null,
-      stack: err?.stack ?? null,
-      name: err?.name ?? null,
-    },
-    err
-  );
+  logError(label, err);
 }
 
 export default function Login() {
@@ -53,6 +53,36 @@ export default function Login() {
 
   const navigate =
     useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    const returnPath =
+      location.state?.from;
+
+    if (
+      typeof returnPath === "string" &&
+      returnPath.includes("code=")
+    ) {
+      try {
+        const params =
+          new URLSearchParams(
+            returnPath.split("?")[1] ||
+              ""
+          );
+        const code =
+          params.get("code");
+
+        if (code) {
+          savePendingLeagueInvite({
+            code,
+            source: "login_return",
+          });
+        }
+      } catch {
+        // Ignore malformed return paths.
+      }
+    }
+  }, [location.state]);
 
   useEffect(() => {
     const unsubscribe =
@@ -81,7 +111,7 @@ export default function Login() {
       const trimmedIdentifier =
         identifier.trim();
 
-      console.log(
+      devLog(
         "[LOGIN] identifier",
         trimmedIdentifier
       );
@@ -109,15 +139,17 @@ export default function Login() {
         );
 
         setError(
-          lookupError?.message ||
-            String(lookupError)
+          getUserFacingError(
+            lookupError,
+            "Unable to sign in right now. Please try again."
+          )
         );
         setSubmitting(false);
         return;
       }
 
       if (!resolvedEmail) {
-        console.log(
+        devLog(
           "[LOGIN] username not found",
           {
             identifier:
@@ -135,15 +167,12 @@ export default function Login() {
       const signInEmail =
         resolvedEmail;
 
-      console.log(
+      devLog(
         "[LOGIN] signInWithEmailAndPassword",
         {
           identifier:
             trimmedIdentifier,
-          firestoreResolvedEmail:
-            resolvedEmail,
           signInEmail,
-          requestUrl: `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${auth.app.options.apiKey}`,
         }
       );
 
@@ -154,7 +183,7 @@ export default function Login() {
           password
         );
 
-        console.log(
+        devLog(
           "[LOGIN] loginSuccess",
           {
             identifier:
@@ -169,8 +198,7 @@ export default function Login() {
         );
 
         setError(
-          err?.message ||
-            String(err)
+          getAuthErrorMessage(err)
         );
       } finally {
         setSubmitting(false);
@@ -241,7 +269,15 @@ export default function Login() {
             }
           />
 
+          <label
+            className="sd-label"
+            htmlFor="login-password"
+          >
+            Password
+          </label>
+
           <input
+            id="login-password"
             type="password"
             placeholder="Password"
             value={password}

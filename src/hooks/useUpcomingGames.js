@@ -13,10 +13,15 @@ import { db } from "../firebase";
 import {
   FALLBACK_UPCOMING_GAMES,
 } from "../utils/gamedaySchedule";
+import {
+  getMinWeek,
+  UPCOMING_GAMES_SEASON,
+} from "../utils/seasonConfig";
+import { parseCurrentWeek } from "../utils/systemMode";
 import { useSystemMode } from "./useSystemMode";
 
 export function useUpcomingGames() {
-  const { currentWeek } =
+  const { currentWeek, mode } =
     useSystemMode();
 
   const [snapshotData, setSnapshotData] =
@@ -64,43 +69,54 @@ export function useUpcomingGames() {
     return () => unsubscribe();
   }, []);
 
-  const week = Number(
-    currentWeek || 1
+  const requestedWeek = parseCurrentWeek(
+    currentWeek,
+    getMinWeek(mode),
+    mode
   );
 
+  const requestedYear =
+    UPCOMING_GAMES_SEASON;
+
   const schedule = useMemo(() => {
-    if (
-      snapshotData?.games?.length &&
-      Number(snapshotData.week) === week
-    ) {
+    if (snapshotData?.games?.length) {
+      const snapshotWeek = Number(
+        snapshotData.week
+      );
+      const snapshotYear = Number(
+        snapshotData.year
+      );
+      const weekMatches =
+        snapshotWeek === requestedWeek;
+      const yearMatches =
+        snapshotYear === requestedYear;
+
+      if (weekMatches && yearMatches) {
+        return {
+          games: snapshotData.games,
+          rankings:
+            snapshotData.rankings ?? {},
+          year: snapshotYear,
+          week: snapshotWeek,
+          updatedAt:
+            snapshotData.updatedAt ??
+            null,
+          source: "firestore",
+        };
+      }
+
       return {
         games: snapshotData.games,
         rankings:
           snapshotData.rankings ?? {},
-        year: snapshotData.year,
-        week: snapshotData.week,
-        updatedAt:
-          snapshotData.updatedAt ??
-          null,
-        source: "firestore",
-      };
-    }
-
-    if (
-      snapshotData?.games?.length &&
-      Number(snapshotData.week) !== week
-    ) {
-      return {
-        games: [],
-        rankings:
-          snapshotData.rankings ?? {},
-        year: snapshotData.year,
-        week: snapshotData.week,
+        year: snapshotYear,
+        week: snapshotWeek,
         updatedAt:
           snapshotData.updatedAt ??
           null,
         source: "stale",
-        requestedWeek: week,
+        requestedWeek,
+        requestedYear,
       };
     }
 
@@ -113,16 +129,25 @@ export function useUpcomingGames() {
       week: FALLBACK_UPCOMING_GAMES.week,
       updatedAt: null,
       source: "fallback",
+      requestedWeek,
+      requestedYear,
     };
-  }, [snapshotData, week]);
+  }, [
+    snapshotData,
+    requestedWeek,
+    requestedYear,
+  ]);
 
   return {
     ...schedule,
+    displayWeek: requestedWeek,
     loading,
     error,
     isStale:
       schedule.source === "stale",
     isFallback:
       schedule.source === "fallback",
+    isLive:
+      schedule.source === "firestore",
   };
 }

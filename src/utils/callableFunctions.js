@@ -6,6 +6,10 @@ import {
   functions,
 } from "../firebase";
 import { callCloudFunction } from "./cloudFunctions";
+import {
+  logSmsInviteStep,
+  maskPhoneNumber,
+} from "./smsInviteLogging";
 
 async function waitForAuthReady() {
   if (
@@ -78,8 +82,30 @@ export async function assertCallableAuth(
 export async function sendLeagueInviteSMSCallable(
   payload
 ) {
+  logSmsInviteStep(
+    "client_auth_check_start",
+    {
+      leagueId:
+        payload?.leagueId || null,
+      phoneMasked: maskPhoneNumber(
+        payload?.phoneNumber
+      ),
+    }
+  );
+
   await assertCallableAuth(
     "sendLeagueInviteSMS"
+  );
+
+  logSmsInviteStep(
+    "client_auth_ready",
+    {
+      uid:
+        auth.currentUser?.uid ||
+        null,
+      leagueId:
+        payload?.leagueId || null,
+    }
   );
 
   return callCloudFunction(

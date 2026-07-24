@@ -21,7 +21,7 @@ const USER_PICK_CLEAR = {
 };
 
 export const CLEAR_ALL_PICKS_WARNING_MESSAGE =
-  "WARNING\n\nThis will:\n\n• Remove every non-admin user from all leagues\n• Delete their league member records\n• Reset official pick completion flags\n\nAdmin accounts are excluded and will remain in leagues.\n\nUsers will need to re-join leagues and complete picks again when live onboarding is enabled.\n\nType CLEAR PICKS to continue.";
+  "WARNING\n\nThis will:\n\n• Remove every non-admin user from all leagues\n• Delete their league member records\n• Clear all league activity feeds\n• Reset official pick completion flags\n\nAdmin accounts are excluded and will remain in leagues.\n\nUsers will need to re-join leagues and complete picks again when live onboarding is enabled.\n\nType CLEAR PICKS to continue.";
 
 function normalizeEmail(email) {
   return String(email || "")
@@ -118,6 +118,7 @@ export async function clearAllUserPicks() {
   let membersRemoved = 0;
   let membersSkipped = 0;
   let leagueMembershipsRemoved = 0;
+  let activityItemsDeleted = 0;
   let usersCleared = 0;
   let usersSkipped = 0;
 
@@ -162,6 +163,16 @@ export async function clearAllUserPicks() {
           "leagues",
           leagueDoc.id,
           "members"
+        )
+      );
+
+    const activitySnapshot =
+      await getDocs(
+        collection(
+          db,
+          "leagues",
+          leagueDoc.id,
+          "activity"
         )
       );
 
@@ -211,6 +222,24 @@ export async function clearAllUserPicks() {
       );
       batchCount += 1;
       membersRemoved += 1;
+
+      if (batchCount >= 450) {
+        ({
+          batch,
+          operationCount: batchCount,
+        } = await commitBatchIfNeeded(
+          batch,
+          batchCount
+        ));
+      }
+    }
+
+    for (const activityDoc of activitySnapshot.docs) {
+      batch.delete(
+        activityDoc.ref
+      );
+      batchCount += 1;
+      activityItemsDeleted += 1;
 
       if (batchCount >= 450) {
         ({
@@ -282,6 +311,7 @@ export async function clearAllUserPicks() {
       membersRemoved,
       membersSkipped,
       leagueMembershipsRemoved,
+      activityItemsDeleted,
       usersCleared,
       usersSkipped,
     }
@@ -292,6 +322,7 @@ export async function clearAllUserPicks() {
     membersRemoved,
     membersSkipped,
     leagueMembershipsRemoved,
+    activityItemsDeleted,
     usersCleared,
     usersSkipped,
   };

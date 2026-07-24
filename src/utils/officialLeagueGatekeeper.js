@@ -31,6 +31,8 @@ export function isLeagueDiscoveryPath(
   return (
     pathname === "/leagues" ||
     pathname === "/join-league" ||
+    pathname === "/join" ||
+    pathname.startsWith("/join/") ||
     pathname === "/public-leagues" ||
     pathname.startsWith("/join-league?")
   );

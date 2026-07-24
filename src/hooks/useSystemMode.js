@@ -11,6 +11,9 @@ import {
 
 import { db } from "../firebase";
 import {
+  devLog,
+} from "../utils/logger";
+import {
   DEFAULT_SYSTEM_SETTINGS,
   isBetaMode,
   parseArmyNavyLocked,
@@ -156,7 +159,7 @@ export function useSystemMode() {
           const rawValue =
             snapshotData.armyNavyLocked;
 
-          console.log(
+          devLog(
             "[useSystemMode] snapshot received",
             {
               exists:
@@ -172,7 +175,7 @@ export function useSystemMode() {
             }
           );
 
-          console.log(
+          devLog(
             "[useSystemMode] armyNavyLocked value",
             {
               raw: rawValue,
@@ -208,7 +211,7 @@ export function useSystemMode() {
           if (
             previousWeek !== newWeek
           ) {
-            console.log(
+            devLog(
               "[useSystemMode] currentWeek listener update",
               {
                 previousWeek,

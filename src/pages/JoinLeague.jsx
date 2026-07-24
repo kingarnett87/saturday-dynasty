@@ -6,18 +6,7 @@ import {
 } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 
-import {
-  collection,
-  query,
-  where,
-  getDocs,
-  updateDoc,
-  doc,
-  setDoc,
-  arrayUnion,
-} from "firebase/firestore";
-
-import { auth, db } from "../firebase";
+import { auth } from "../firebase";
 import { useAuth } from "../context/AuthContext";
 import PageNav from "../components/PageNav";
 import AppShell from "../components/layout/AppShell";
@@ -29,24 +18,22 @@ import { isPaidEntryLeague, isSeasonLongLeague } from "../utils/leagueTypes";
 import { isOfficialLeague } from "../utils/officialLeague";
 import { isAdminUser } from "../utils/admin";
 import {
-  addLeagueActivity,
-  getUsernameForUser,
-} from "../utils/leagueActivity";
-import {
-  isLeagueActive,
-} from "../utils/leagueNameUniqueness";
-import {
-  isLeagueSuspended,
-} from "../utils/leagueModeration";
-import {
   isUserLeagueMember,
   getLeagueHomePath,
   resolveLeagueMemberAction,
 } from "../utils/leagueMembership";
 import {
-  SUBSCRIPTION_ANALYTICS_EVENTS,
-  trackSubscriptionEvent,
-} from "../utils/subscriptionAnalytics";
+  hasOfficialLeagueAccess,
+} from "../utils/officialLeagueGatekeeper";
+import { useSystemMode } from "../hooks/useSystemMode";
+import {
+  findLeagueByCode,
+  joinLeagueForUser,
+  savePendingLeagueInvite,
+} from "../utils/pendingLeagueInvite";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
 
 function formatMemberLimit(limit) {
   if (limit === 999999) {
@@ -123,26 +110,36 @@ export default function JoinLeague() {
     useState(false);
 
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, userDoc } = useAuth();
+  const { isBetaMode, currentWeek, mode } = useSystemMode();
   const currentUser =
     user ?? auth.currentUser;
+  const isAdmin = isAdminUser(
+    auth.currentUser
+  );
+  const hasFullAccess =
+    hasOfficialLeagueAccess(
+      userDoc,
+      isAdmin,
+      { skipOnboarding: isBetaMode }
+    );
 
   useEffect(() => {
     const codeFromUrl =
       searchParams.get("code");
 
     if (codeFromUrl) {
-      setLeagueCode(
-        codeFromUrl
-          .trim()
-          .toUpperCase()
-      );
+      const normalized = codeFromUrl
+        .trim()
+        .toUpperCase();
+
+      setLeagueCode(normalized);
+      savePendingLeagueInvite({
+        code: normalized,
+        source: "join_league",
+      });
     }
   }, [searchParams]);
-
-  const isAdmin = isAdminUser(
-    auth.currentUser
-  );
 
   if (isAdmin) {
     return (
@@ -161,55 +158,28 @@ export default function JoinLeague() {
     setLeague(null);
 
     try {
-      const leagueQuery = query(
-        collection(db, "leagues"),
-        where(
-          "leagueCode",
-          "==",
-          leagueCode.trim().toUpperCase()
-        )
-      );
+      const result =
+        await findLeagueByCode(
+          leagueCode
+        );
 
-      const snapshot =
-        await getDocs(leagueQuery);
-
-      if (snapshot.empty) {
+      if (!result.league) {
         setMessage(
-          "No league found with that code. Double-check and try again."
+          result.message ||
+            "No league found with that code. Double-check and try again."
         );
         return;
       }
 
-      const leagueDoc =
-        snapshot.docs[0];
-      const leagueData =
-        leagueDoc.data();
-
-      if (
-        !isLeagueActive(leagueData)
-      ) {
-        setMessage(
-          "No league found with that code. Double-check and try again."
-        );
-        return;
-      }
-
-      if (
-        isLeagueSuspended(leagueData)
-      ) {
-        setMessage(
-          "This league is currently suspended and not accepting new members."
-        );
-        return;
-      }
-
-      setLeague({
-        id: leagueDoc.id,
-        ...leagueData,
-      });
+      setLeague(result.league);
     } catch (error) {
       console.error(error);
-      setMessage(error.message);
+      setMessage(
+        getUserFacingError(
+          error,
+          "Unable to look up that league code. Please try again."
+        )
+      );
     } finally {
       setFinding(false);
     }
@@ -239,76 +209,15 @@ export default function JoinLeague() {
     setMessage("");
 
     try {
-      const memberCount =
-        league.members?.length || 0;
-      const memberLimit =
-        league.memberLimit || 75;
-
-      if (
-        memberCount >= memberLimit
-      ) {
-        setMessage(
-          "This league is full."
-        );
-        return;
-      }
-
-      await updateDoc(
-        doc(
-          db,
-          "leagues",
-          league.id
-        ),
-        {
-          members: arrayUnion(
-            currentUser.email
-          ),
-        }
-      );
-
-      await setDoc(
-        doc(
-          db,
-          "leagues",
-          league.id,
-          "members",
-          currentUser.uid
-        ),
-        {
-          email:
-            currentUser.email,
-          username:
-            await getUsernameForUser(
-              currentUser.uid,
-              "Player"
-            ),
-          totalPoints: 0,
-        },
-        { merge: true }
-      );
-
-      const username =
-        await getUsernameForUser(
-          currentUser.uid,
-          "Player"
-        );
-
-      await addLeagueActivity(
-        league.id,
-        "member_joined",
-        username,
-        "Joined the league"
-      );
+      await joinLeagueForUser({
+        league,
+        user: currentUser,
+        currentWeek,
+        mode,
+      });
 
       setMessage(
         `Successfully joined ${league.leagueName}!`
-      );
-
-      await trackSubscriptionEvent(
-        SUBSCRIPTION_ANALYTICS_EVENTS.JOIN_LEAGUE,
-        {
-          uid: currentUser.uid,
-        }
       );
 
       setTimeout(() => {
@@ -318,7 +227,12 @@ export default function JoinLeague() {
       }, 1000);
     } catch (error) {
       console.error(error);
-      setMessage(error.message);
+      setMessage(
+        getUserFacingError(
+          error,
+          "Unable to look up that league code. Please try again."
+        )
+      );
     } finally {
       setJoining(false);
     }
@@ -359,6 +273,64 @@ export default function JoinLeague() {
       getLeagueHomePath(league.id)
     );
   };
+
+  if (
+    currentUser &&
+    !hasFullAccess &&
+    !isBetaMode &&
+    leagueCode
+  ) {
+    return (
+      <AppShell className="sd-page--narrow sd-join-page">
+        <PageNav />
+
+        <motion.div
+          className="sd-page-brand"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+        >
+          <Logo
+            size="page"
+            glow
+          />
+          <div>
+            <span className="sd-gameday-strip">
+              League Invitation Saved
+            </span>
+            <h1 className="sd-page-brand__title">
+              Finish Onboarding First
+            </h1>
+            <p className="sd-page-brand__subtitle">
+              Your invite to league code{" "}
+              <strong>{leagueCode}</strong>{" "}
+              is saved. Complete Official Full
+              Season Pick onboarding and we&apos;ll
+              join you automatically.
+            </p>
+          </div>
+        </motion.div>
+
+        <Card title="Next Step">
+          <p className="sd-text">
+            You don&apos;t need to click the
+            invitation link again after onboarding.
+          </p>
+          <Button
+            variant="gold"
+            size="lg"
+            style={{ width: "100%" }}
+            onClick={() =>
+              navigate(
+                "/official/onboarding"
+              )
+            }
+          >
+            Continue Onboarding
+          </Button>
+        </Card>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell className="sd-page--narrow sd-join-page">

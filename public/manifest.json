@@ -1,0 +1,18 @@
+{
+  "name": "Saturday Dynasty",
+  "short_name": "Sat Dynasty",
+  "description": "Official Full Season Pick 2026 — compete with five conference teams all season long.",
+  "start_url": "https://saturdaydynasty.app/",
+  "scope": "https://saturdaydynasty.app/",
+  "display": "standalone",
+  "background_color": "#071a3d",
+  "theme_color": "#071a3d",
+  "icons": [
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

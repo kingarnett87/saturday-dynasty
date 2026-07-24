@@ -14,6 +14,7 @@ import {
   initializeSquareCard,
 } from "../../utils/initializeSquareCard";
 import { loadSquareSdk } from "../../utils/squareSdk";
+import { devLog } from "../../utils/logger";
 import SandboxPaymentBanner from "./SandboxPaymentBanner";
 
 const LOG_PREFIX = "[SquarePaymentForm]";
@@ -69,7 +70,7 @@ export default function SquarePaymentForm({
     nextState,
     reason
   ) => {
-    console.log(
+    devLog(
       LOG_PREFIX,
       "initState:",
       initStateRef.current,
@@ -114,7 +115,7 @@ export default function SquarePaymentForm({
       );
       setInitError(null);
 
-      console.log(
+      devLog(
         LOG_PREFIX,
         "initialize",
         {

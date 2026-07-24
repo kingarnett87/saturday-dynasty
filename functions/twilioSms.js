@@ -5,18 +5,22 @@ const {
   FieldValue,
   Timestamp,
 } = require("firebase-admin/firestore");
+const {
+  logSmsInviteStep,
+  maskPhoneNumber,
+  maskAccountSid,
+  maskFromNumber,
+} = require("./smsInviteLogging");
 
 const LEAGUE_SMS_DAILY_LIMIT = 20;
 const OWNER_SMS_DAILY_LIMIT = 50;
 const SMS_MAX_LENGTH = 1600;
-const JOIN_URL =
-  "https://saturdaydynasty.com/join";
-
-function normalizeEmail(email) {
-  return String(email || "")
-    .trim()
-    .toLowerCase();
-}
+const {
+  buildLeagueInviteUrl,
+} = require("./appLinks");
+const {
+  assertInvitePermission,
+} = require("./inviteAuthorization");
 
 function normalizeUsPhoneNumber(
   phoneNumber
@@ -58,50 +62,6 @@ function isValidUsPhoneNumber(
     : null;
 }
 
-function assertEliteActiveSubscription(
-  userData = {}
-) {
-  const tier = String(
-    userData.subscriptionTier ||
-      ""
-  ).toLowerCase();
-  const status = String(
-    userData.subscriptionStatus ||
-      ""
-  ).toLowerCase();
-
-  if (
-    tier !== "elite" ||
-    status !== "active"
-  ) {
-    throw new HttpsError(
-      "permission-denied",
-      "SMS invitations require an active Elite subscription."
-    );
-  }
-}
-
-function assertCanInviteToLeague({
-  league,
-  userId,
-  userEmail,
-}) {
-  const normalizedEmail =
-    normalizeEmail(userEmail);
-  const isOwner =
-    normalizeEmail(
-      league.owner
-    ) === normalizedEmail ||
-    league.ownerId === userId;
-
-  if (!isOwner) {
-    throw new HttpsError(
-      "permission-denied",
-      "Only the league owner can send SMS invitations."
-    );
-  }
-}
-
 function buildInviteSmsBody({
   leagueName,
   leagueCode,
@@ -117,7 +77,7 @@ function buildInviteSmsBody({
     leagueCode,
     "",
     "Join:",
-    JOIN_URL,
+    buildLeagueInviteUrl(leagueCode),
   ];
 
   const trimmedMessage =
@@ -361,8 +321,8 @@ async function sendLeagueInviteSMSCore(
   };
 
   try {
-    logger.info(
-      "sendLeagueInviteSMS core started",
+    logSmsInviteStep(
+      "core_started",
       logContext
     );
 
@@ -385,6 +345,23 @@ async function sendLeagueInviteSMSCore(
         phoneNumber
       );
 
+    logSmsInviteStep(
+      "phone_normalized",
+      {
+        ...logContext,
+        rawPhoneMasked: maskPhoneNumber(
+          phoneNumber
+        ),
+        normalizedPhoneMasked:
+          maskPhoneNumber(
+            normalizedPhone
+          ),
+        isValid: Boolean(
+          normalizedPhone
+        ),
+      }
+    );
+
     if (!normalizedPhone) {
       throw new HttpsError(
         "invalid-argument",
@@ -392,12 +369,13 @@ async function sendLeagueInviteSMSCore(
       );
     }
 
-    logger.info(
-      "sendLeagueInviteSMS input validation passed",
+    logSmsInviteStep(
+      "input_validation_passed",
       {
         ...logContext,
-        phoneNumber:
-          normalizedPhone,
+        phoneMasked: maskPhoneNumber(
+          normalizedPhone
+        ),
         customMessageLength:
           String(
             customMessage || ""
@@ -438,8 +416,8 @@ async function sendLeagueInviteSMSCore(
     const league =
       leagueSnap.data() || {};
 
-    logger.info(
-      "sendLeagueInviteSMS league loaded",
+    logSmsInviteStep(
+      "league_loaded",
       {
         ...logContext,
         leagueName:
@@ -456,29 +434,44 @@ async function sendLeagueInviteSMSCore(
         subscriptionStatus:
           userData.subscriptionStatus ||
           null,
+        ownerPlan:
+          userData.ownerPlan || null,
       }
     );
 
-    assertEliteActiveSubscription(
-      userData
-    );
+    const inviteAccess =
+      assertInvitePermission({
+        userData,
+        league,
+        userId,
+        userEmail,
+        channel: "sms",
+      });
 
-    logger.info(
-      "sendLeagueInviteSMS elite subscription verified",
+    logSmsInviteStep(
+      "elite_subscription_verified",
       {
         ...logContext,
+        resolvedTier:
+          inviteAccess.tier,
         subscriptionTier:
-          userData.subscriptionTier,
+          userData.subscriptionTier ||
+          null,
         subscriptionStatus:
-          userData.subscriptionStatus,
+          userData.subscriptionStatus ||
+          null,
+        ownerPlan:
+          userData.ownerPlan || null,
+        ownerStatus:
+          userData.ownerStatus ||
+          null,
       }
     );
 
-    assertCanInviteToLeague({
-      league,
-      userId,
-      userEmail,
-    });
+    logSmsInviteStep(
+      "owner_verified",
+      logContext
+    );
 
     await assertWithinRateLimits(
       firestore,
@@ -486,6 +479,11 @@ async function sendLeagueInviteSMSCore(
         leagueId,
         ownerUid: userId,
       }
+    );
+
+    logSmsInviteStep(
+      "rate_limits_passed",
+      logContext
     );
 
     const {
@@ -499,11 +497,37 @@ async function sendLeagueInviteSMSCore(
       !authToken ||
       !fromNumber
     ) {
+      logSmsInviteStep(
+        "twilio_config_missing",
+        {
+          ...logContext,
+          accountSidConfigured:
+            Boolean(accountSid),
+          authTokenConfigured:
+            Boolean(authToken),
+          fromNumberConfigured:
+            Boolean(fromNumber),
+        }
+      );
+
       throw new HttpsError(
         "failed-precondition",
         "SMS invitations are not configured yet. Contact support."
       );
     }
+
+    logSmsInviteStep(
+      "twilio_config_loaded",
+      {
+        ...logContext,
+        accountSidMasked:
+          maskAccountSid(accountSid),
+        fromNumberMasked:
+          maskFromNumber(fromNumber),
+        authTokenConfigured:
+          Boolean(authToken),
+      }
+    );
 
     const leagueName =
       league.leagueName ||
@@ -523,23 +547,24 @@ async function sendLeagueInviteSMSCore(
       authToken
     );
 
-    logger.info(
-      "sendLeagueInviteSMS twilio client initialized",
+    logSmsInviteStep(
+      "twilio_client_initialized",
       {
         ...logContext,
-        fromNumberConfigured:
-          Boolean(fromNumber),
+        fromNumberMasked:
+          maskFromNumber(fromNumber),
         smsBodyLength:
           smsBody.length,
       }
     );
 
-    logger.info(
-      "sendLeagueInviteSMS sms send started",
+    logSmsInviteStep(
+      "twilio_messages_create_called",
       {
         ...logContext,
-        phoneNumber:
-          normalizedPhone,
+        phoneMasked: maskPhoneNumber(
+          normalizedPhone
+        ),
       }
     );
 
@@ -555,17 +580,21 @@ async function sendLeagueInviteSMSCore(
           }
         );
     } catch (twilioError) {
-      logger.error(
-        "sendLeagueInviteSMS twilio send failed",
+      logSmsInviteStep(
+        "twilio_error",
         {
           ...logContext,
-          phoneNumber:
-            normalizedPhone,
-          code: twilioError?.code,
-          message:
-            twilioError?.message,
-          status:
-            twilioError?.status,
+          phoneMasked: maskPhoneNumber(
+            normalizedPhone
+          ),
+          errorCode:
+            twilioError?.code || null,
+          errorMessage:
+            twilioError?.message ||
+            null,
+          errorStatus:
+            twilioError?.status ||
+            null,
         }
       );
 
@@ -587,16 +616,17 @@ async function sendLeagueInviteSMSCore(
       );
     }
 
-    logger.info(
-      "sendLeagueInviteSMS sms send completed",
+    logSmsInviteStep(
+      "twilio_response_received",
       {
         ...logContext,
-        phoneNumber:
-          normalizedPhone,
+        phoneMasked: maskPhoneNumber(
+          normalizedPhone
+        ),
         messageSid:
-          message.sid,
+          message.sid || null,
         deliveryStatus:
-          message.status,
+          message.status || null,
       }
     );
 

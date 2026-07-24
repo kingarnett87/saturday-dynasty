@@ -53,6 +53,12 @@ import {
   FLAGSHIP_REQUIRED_MESSAGE,
 } from "../utils/flagshipLeague";
 import { buildLeagueSummary } from "../utils/loadUserLeagues";
+import {
+  consumeFlashMessage,
+} from "../utils/flashMessage";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
 
 function formatPlacement(rank) {
   if (!rank || rank < 1) {
@@ -109,6 +115,33 @@ export default function Dashboard() {
     setFlagshipMessage,
   ] = useState(null);
 
+  const [flashMessage, setFlashMessage] =
+    useState(null);
+
+  const [loadError, setLoadError] =
+    useState(null);
+
+  const {
+    isBetaMode,
+  } = useSystemMode();
+
+  useEffect(() => {
+    if (isBetaMode) {
+      setFlagshipMessage(null);
+      sessionStorage.removeItem(
+        "flagshipMembershipMessage"
+      );
+    }
+  }, [isBetaMode]);
+
+  useEffect(() => {
+    const flash = consumeFlashMessage();
+
+    if (flash) {
+      setFlashMessage(flash);
+    }
+  }, [location.key]);
+
   useEffect(() => {
     const unsubscribe =
       onAuthStateChanged(
@@ -143,6 +176,8 @@ export default function Dashboard() {
       return null;
     }
 
+    setLoadError(null);
+
     try {
       const userDoc = await getDoc(
         doc(
@@ -162,6 +197,12 @@ export default function Dashboard() {
       return null;
     } catch (error) {
       console.error(error);
+      setLoadError(
+        getUserFacingError(
+          error,
+          "Unable to load your dashboard. Pull to refresh or try again."
+        )
+      );
       return null;
     }
   };
@@ -234,17 +275,10 @@ export default function Dashboard() {
     currentUser = auth.currentUser
   ) => {
     setLoading(true);
+    setLoadError(null);
 
     try {
-      console.log(
-        "[Dashboard] user",
-        currentUser?.email
-      );
-
       if (!currentUser) {
-        console.warn(
-          "[Dashboard] no authenticated user — skipping league load"
-        );
         setLeagueSummaries([]);
         return;
       }
@@ -529,24 +563,21 @@ export default function Dashboard() {
       setLeagueSummaries(
         summaries
       );
-
-      console.log(
-        "[Dashboard] summaries set",
-        summaries.length
-      );
     } catch (error) {
       console.error(
         "[Dashboard] loadLeagues failed",
-        {
-          code: error?.code,
-          message: error?.message,
-        },
         error
       );
+      setLoadError(
+        getUserFacingError(
+          error,
+          "Unable to load your leagues. Please try again."
+        )
+      );
       setLeagueSummaries([]);
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   };
 
   const isAdmin = isAdminUser(
@@ -576,19 +607,6 @@ export default function Dashboard() {
 
   const ownerPlan =
     userData?.ownerPlan || "None";
-
-  const {
-    isBetaMode,
-  } = useSystemMode();
-
-  useEffect(() => {
-    if (isBetaMode) {
-      setFlagshipMessage(null);
-      sessionStorage.removeItem(
-        "flagshipMembershipMessage"
-      );
-    }
-  }, [isBetaMode]);
 
   const bestRank =
     leagueSummaries.reduce((best, league) => {
@@ -655,6 +673,26 @@ export default function Dashboard() {
           userData={userData}
         />
       )}
+      {flashMessage && (
+        <div
+          className={`sd-alert sd-alert--${
+            flashMessage.tone ===
+            "success"
+              ? "success"
+              : flashMessage.tone ===
+                  "warning"
+                ? "warning"
+                : "error"
+          }`}
+        >
+          {flashMessage.message}
+        </div>
+      )}
+      {loadError && (
+        <div className="sd-alert sd-alert--error">
+          {loadError}
+        </div>
+      )}
       <StadiumHero
         username={userData?.username}
         uid={auth.currentUser?.uid}
@@ -683,9 +721,6 @@ export default function Dashboard() {
           navigate("/upgrade-plan")
         }
         onLeagues={() => {
-          console.log(
-            "Leagues button clicked"
-          );
           navigate("/leagues");
         }}
         onLeaderboard={() => {

@@ -2,7 +2,7 @@ import puppeteer from "puppeteer";
 
 const APP_ID = "sq0idp-46hVLcvwozVM_yHV9fmolQ";
 const LOCATION_ID = "LBDVBYTEHNCP3";
-const ORIGIN = "https://saturday-dynasty.web.app";
+const ORIGIN = "https://saturdaydynasty.app";
 
 const events = [];
 

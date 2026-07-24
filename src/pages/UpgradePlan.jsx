@@ -42,6 +42,13 @@ import {
 import {
   handleSquareTokenizeReady,
 } from "../utils/squarePaymentForm";
+import {
+  SUBSCRIPTION_ANALYTICS_EVENTS,
+  trackSubscriptionEvent,
+} from "../utils/subscriptionAnalytics";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
 
 function PlanBenefitsTable({
   currentPlan,
@@ -229,6 +236,18 @@ export default function UpgradePlan() {
       []
     );
 
+  const handlePaymentFormError =
+    useCallback((errorMessage) => {
+      setPaymentFormError(errorMessage);
+
+      if (errorMessage) {
+        trackSubscriptionEvent(
+          SUBSCRIPTION_ANALYTICS_EVENTS.PAYMENT_FAILED,
+          auth.currentUser
+        );
+      }
+    }, []);
+
   useEffect(() => {
     loadUser();
   }, []);
@@ -330,8 +349,10 @@ export default function UpgradePlan() {
     } catch (error) {
       console.error(error);
       setMessage(
-        error.message ||
+        getUserFacingError(
+          error,
           "Failed to submit upgrade request."
+        )
       );
     }
 
@@ -655,7 +676,7 @@ export default function UpgradePlan() {
               onTokenizeReady={
                 handleTokenizeReady
               }
-              onError={setPaymentFormError}
+              onError={handlePaymentFormError}
             />
             {paymentFormError && (
               <div className="sd-alert sd-alert--warning">

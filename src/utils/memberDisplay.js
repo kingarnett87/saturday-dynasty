@@ -7,6 +7,9 @@ import { db } from "../firebase";
 import {
   resolvePublicDisplayName,
 } from "./publicDisplay";
+import {
+  isDemoMember,
+} from "./demoUserGenerator";
 
 export async function fetchUserProfile(
   uid
@@ -34,6 +37,14 @@ export function resolveMemberDisplayName({
   memberData,
   userData,
 }) {
+  if (isDemoMember(memberData)) {
+    return (
+      memberData.displayName ||
+      memberData.username ||
+      "Demo Player"
+    );
+  }
+
   return resolvePublicDisplayName(
     {
       username:

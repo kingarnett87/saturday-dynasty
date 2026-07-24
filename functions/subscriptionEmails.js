@@ -1,5 +1,12 @@
-const DEFAULT_FROM =
-  "Saturday Dynasty <notifications@saturdaydynasty.com>";
+const {
+  DEFAULT_EMAIL_FROM,
+} = require("./appUrls");
+
+const DEFAULT_FROM = DEFAULT_EMAIL_FROM;
+
+const {
+  appUrl,
+} = require("./appUrls");
 
 async function sendEmail({
   to,
@@ -81,6 +88,7 @@ async function sendSubscriptionStartedEmail({
         renewalDate
       )}</strong></p>
       <p>You can create leagues and manage your membership from your profile.</p>
+      <p><a href="${appUrl("/profile")}">Open your profile</a></p>
     `,
   });
 }
@@ -99,6 +107,7 @@ async function sendSubscriptionRenewedEmail({
       <p>Next renewal date: <strong>${formatDate(
         renewalDate
       )}</strong></p>
+      <p><a href="${appUrl("/profile")}">View your membership</a></p>
     `,
   });
 }
@@ -117,6 +126,7 @@ async function sendSubscriptionCancelledEmail({
       <p>You will keep access until <strong>${formatDate(
         renewalDate
       )}</strong>.</p>
+      <p><a href="${appUrl("/profile")}">View your membership</a></p>
     `,
   });
 }
@@ -135,6 +145,7 @@ async function sendSubscriptionReactivatedEmail({
       <p>Next renewal date: <strong>${formatDate(
         renewalDate
       )}</strong></p>
+      <p><a href="${appUrl("/profile")}">View your membership</a></p>
     `,
   });
 }
@@ -150,6 +161,7 @@ async function sendPaymentFailedEmail({
     html: `
       <p>We could not process the renewal for your <strong>${planName}</strong> membership.</p>
       <p>Please update your payment method in your profile to avoid losing access.</p>
+      <p><a href="${appUrl("/profile")}">Update payment method</a></p>
     `,
   });
 }

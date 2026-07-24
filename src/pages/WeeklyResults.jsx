@@ -2,8 +2,13 @@ import { useEffect, useState } from "react";
 
 import PageNav from "../components/PageNav";
 import SeasonCountdown from "../components/SeasonCountdown";
+import AppLoading from "../components/common/AppLoading";
+import { Button } from "../components/ui";
 import { subscribeScoreDataInvalidated } from "../utils/scoreCache";
 import { fetchAllCollectionDocsFromServer } from "../utils/firestoreServer";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
 
 export default function WeeklyResults() {
   const [scores, setScores] =
@@ -11,6 +16,9 @@ export default function WeeklyResults() {
 
   const [loading, setLoading] =
     useState(true);
+
+  const [error, setError] =
+    useState(null);
 
   useEffect(() => {
     loadScores();
@@ -24,6 +32,7 @@ export default function WeeklyResults() {
 
   const loadScores = async () => {
     setLoading(true);
+    setError(null);
 
     try {
       const docs =
@@ -45,8 +54,15 @@ export default function WeeklyResults() {
       );
 
       setScores(data);
-    } catch (error) {
-      console.error(error);
+    } catch (loadError) {
+      console.error(loadError);
+      setError(
+        getUserFacingError(
+          loadError,
+          "Unable to load weekly results. Please try again."
+        )
+      );
+      setScores([]);
     }
 
     setLoading(false);
@@ -90,21 +106,35 @@ export default function WeeklyResults() {
       </p>
 
       {loading && (
-        <h3>
-          Loading Results...
-        </h3>
+        <AppLoading message="Loading weekly results..." />
+      )}
+
+      {!loading && error && (
+        <div className="sd-stack sd-stack--md">
+          <div className="sd-alert sd-alert--error">
+            {error}
+          </div>
+          <Button
+            variant="secondary"
+            onClick={loadScores}
+          >
+            Try Again
+          </Button>
+        </div>
       )}
 
       {!loading &&
-        scores.length ===
-          0 && (
-          <h3>
-            No weekly results
-            posted yet.
-          </h3>
+        !error &&
+        scores.length === 0 && (
+          <p className="sd-text">
+            No weekly results posted yet.
+            Check back after games are scored.
+          </p>
         )}
 
-      {Object.keys(
+      {!loading &&
+        !error &&
+        Object.keys(
         groupedScores
       ).map((week) => (
         <div

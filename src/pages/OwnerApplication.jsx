@@ -62,6 +62,13 @@ import {
 import {
   handleSquareTokenizeReady,
 } from "../utils/squarePaymentForm";
+import {
+  SUBSCRIPTION_ANALYTICS_EVENTS,
+  trackSubscriptionEvent,
+} from "../utils/subscriptionAnalytics";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
 
 const INITIAL_AGREEMENTS = {
   fairManagement: false,
@@ -195,6 +202,13 @@ export default function OwnerApplication() {
   const handlePaymentFormError =
     useCallback((errorMessage) => {
       setPaymentFormError(errorMessage);
+
+      if (errorMessage) {
+        trackSubscriptionEvent(
+          SUBSCRIPTION_ANALYTICS_EVENTS.PAYMENT_FAILED,
+          auth.currentUser
+        );
+      }
     }, []);
 
   const handleTokenizeReady =
@@ -521,7 +535,12 @@ export default function OwnerApplication() {
       setAgreements(INITIAL_AGREEMENTS);
     } catch (error) {
       console.error(error);
-      setMessage(error.message);
+      setMessage(
+        getUserFacingError(
+          error,
+          "Unable to submit your application. Please try again."
+        )
+      );
     }
 
     setSubmitting(false);

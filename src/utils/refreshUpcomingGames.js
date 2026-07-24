@@ -4,7 +4,7 @@ import {
 } from "firebase/functions";
 
 import { app, auth } from "../firebase";
-import { getCurrentSeason } from "./season";
+import { UPCOMING_GAMES_SEASON } from "./seasonConfig";
 
 export async function refreshUpcomingGamesForWeek(
   weekNumber,
@@ -30,10 +30,8 @@ export async function refreshUpcomingGamesForWeek(
     "refreshUpcomingGames"
   );
 
-  const season = getCurrentSeason(mode);
-
   const response = await refreshGames({
-    year: season,
+    year: UPCOMING_GAMES_SEASON,
     week: Number(weekNumber),
   });
 

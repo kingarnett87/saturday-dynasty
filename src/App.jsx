@@ -15,6 +15,7 @@ import Profile from "./pages/Profile";
 
 import CreateLeague from "./pages/CreateLeague";
 import JoinLeague from "./pages/JoinLeague";
+import JoinInviteRedirect from "./pages/JoinInviteRedirect";
 import MyLeagues from "./pages/MyLeagues";
 import PublicLeagues from "./pages/PublicLeagues";
 
@@ -60,6 +61,7 @@ import OfficialScoring from "./pages/OfficialScoring";
 import OfficialFAQ from "./pages/OfficialFAQ";
 import SquareDiagnostic from "./pages/SquareDiagnostic";
 
+import AdminOnlyRoute from "./components/AdminOnlyRoute";
 import ProtectedRoute from "./components/ProtectedRoute";
 
 function App() {
@@ -108,7 +110,11 @@ function App() {
 
         <Route
           path="/square-diagnostic"
-          element={<SquareDiagnostic />}
+          element={
+            <AdminOnlyRoute>
+              <SquareDiagnostic />
+            </AdminOnlyRoute>
+          }
         />
 
         <Route
@@ -195,6 +201,16 @@ function App() {
               <CreateLeague />
             </ProtectedRoute>
           }
+        />
+
+        <Route
+          path="/join"
+          element={<JoinInviteRedirect />}
+        />
+
+        <Route
+          path="/join/:code"
+          element={<JoinInviteRedirect />}
         />
 
         <Route

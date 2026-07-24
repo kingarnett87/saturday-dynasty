@@ -117,7 +117,15 @@ export default function ForgotPassword() {
             handleReset
           }
         >
+          <label
+            className="sd-label"
+            htmlFor="forgot-email"
+          >
+            Email
+          </label>
+
           <input
+            id="forgot-email"
             type="email"
             placeholder="Email Address"
             value={email}

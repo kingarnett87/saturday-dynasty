@@ -24,6 +24,10 @@ import {
 } from "./leagueTypes";
 import { isBetaMode } from "./systemMode";
 import { lockMemberConferencePicks } from "./pickLocks";
+import { logOnboardingFirestoreOperation } from "./onboardingFirestoreLog";
+import {
+  handleRealMemberJoinedOfficialLeague,
+} from "./demoLeaguePopulation";
 
 export const FLAGSHIP_LEAGUE_NAME =
   "OFFICIAL FULL SEASON PICK 2026";
@@ -427,7 +431,7 @@ export async function confirmOfficialLeaguePicks(
       uid
     );
 
-    await updateDoc(userRef, {
+    const userConfirmPayload = {
       hasCompletedOfficialPicks: true,
       officialLeagueCompleted: true,
       officialPicksCompletedAt:
@@ -442,9 +446,36 @@ export async function confirmOfficialLeaguePicks(
       championshipPrizesAcknowledged: true,
       championshipPrizesAcknowledgedAt:
         serverTimestamp(),
-    });
+    };
+
+    logOnboardingFirestoreOperation(
+      "STEP 7a confirmOfficialLeaguePicks updateDoc user",
+      {
+        operation: "updateDoc",
+        collectionPath: "users",
+        documentPath: `users/${uid}`,
+        uid,
+        payload: userConfirmPayload,
+      }
+    );
+
+    await updateDoc(
+      userRef,
+      userConfirmPayload
+    );
 
     if (!isBetaMode(mode)) {
+      logOnboardingFirestoreOperation(
+        "STEP 7b confirmOfficialLeaguePicks lockMemberConferencePicks setDoc",
+        {
+          operation: "setDoc",
+          collectionPath: `leagues/${leagueId}/members`,
+          documentPath: `leagues/${leagueId}/members/${uid}`,
+          uid,
+          payload: "(buildConferenceLockFields)",
+        }
+      );
+
       await lockMemberConferencePicks(
         {
           leagueId,
@@ -477,6 +508,13 @@ export async function confirmOfficialLeaguePicks(
   } catch (error) {
     console.error(
       "[ONBOARDING] confirm official picks failed",
+      {
+        code: error?.code,
+        message: error?.message,
+        uid,
+        leagueId,
+        mode,
+      },
       error
     );
 
@@ -916,10 +954,13 @@ export async function getFlagshipTeamSelectionPath(
 }
 
 export async function ensureOfficialLeagueMembership(
-  user
+  user,
+  options = {}
 ) {
   const uid = user?.uid;
   const email = user?.email;
+  const preferredLeagueId =
+    options?.leagueId || null;
 
   if (!uid || !email) {
     return {
@@ -932,10 +973,22 @@ export async function ensureOfficialLeagueMembership(
     };
   }
 
-  const officialLeague =
-    await getOfficialLeague({
-      uid,
-    });
+  let officialLeague = null;
+
+  if (preferredLeagueId) {
+    officialLeague =
+      await resolveOfficialLeagueById(
+        preferredLeagueId,
+        "session"
+      );
+  }
+
+  if (!officialLeague?.id) {
+    officialLeague =
+      await getOfficialLeague({
+        uid,
+      });
+  }
 
   if (!officialLeague?.id) {
     console.warn(
@@ -960,6 +1013,17 @@ export async function ensureOfficialLeagueMembership(
       "members",
       uid
     );
+    logOnboardingFirestoreOperation(
+      "STEP 1a ensureOfficialLeagueMembership getDoc member",
+      {
+        operation: "getDoc",
+        collectionPath: `leagues/${officialLeague.id}/members`,
+        documentPath: `leagues/${officialLeague.id}/members/${uid}`,
+        uid,
+        payload: null,
+      }
+    );
+
     const existingMember =
       await getDoc(memberRef);
 
@@ -970,6 +1034,19 @@ export async function ensureOfficialLeagueMembership(
       existingMember.exists();
 
     if (!wasMember) {
+      logOnboardingFirestoreOperation(
+        "STEP 1b ensureOfficialLeagueMembership updateDoc league members",
+        {
+          operation: "updateDoc",
+          collectionPath: "leagues",
+          documentPath: `leagues/${officialLeague.id}`,
+          uid,
+          payload: {
+            members: `arrayUnion(${email})`,
+          },
+        }
+      );
+
       await updateDoc(
         doc(
           db,
@@ -1009,6 +1086,17 @@ export async function ensureOfficialLeagueMembership(
         "Player"
       );
 
+    logOnboardingFirestoreOperation(
+      "STEP 1c ensureOfficialLeagueMembership setDoc member stub",
+      {
+        operation: "setDoc",
+        collectionPath: `leagues/${officialLeague.id}/members`,
+        documentPath: `leagues/${officialLeague.id}/members/${uid}`,
+        uid,
+        payload: { email, username: "(resolved)" },
+      }
+    );
+
     await setDoc(
       memberRef,
       {
@@ -1022,6 +1110,19 @@ export async function ensureOfficialLeagueMembership(
       officialLeague.id,
       officialLeague.leagueName
     );
+
+    if (!wasMember) {
+      try {
+        await handleRealMemberJoinedOfficialLeague(
+          officialLeague.id
+        );
+      } catch (populationError) {
+        console.warn(
+          "[ONBOARDING] Demo population sync failed",
+          populationError
+        );
+      }
+    }
 
     return {
       joined: true,

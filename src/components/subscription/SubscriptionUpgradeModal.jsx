@@ -30,6 +30,9 @@ import {
 import {
   handleSquareTokenizeReady,
 } from "../../utils/squarePaymentForm";
+import {
+  getUserFacingError,
+} from "../../utils/userFacingError";
 
 export default function SubscriptionUpgradeModal({
   isOpen,
@@ -182,7 +185,12 @@ export default function SubscriptionUpgradeModal({
         handleClose();
         navigate("/profile");
       } catch (error) {
-        setMessage(error.message);
+        setMessage(
+          getUserFacingError(
+            error,
+            "Unable to complete upgrade."
+          )
+        );
       } finally {
         setBusy(false);
       }

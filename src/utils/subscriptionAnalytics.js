@@ -12,13 +12,18 @@ import {
 } from "./subscriptionAccess";
 
 export const SUBSCRIPTION_ANALYTICS_EVENTS = {
+  ACCOUNT_CREATED: "account_created",
   CREATE_LEAGUE: "create_league",
   JOIN_LEAGUE: "join_league",
+  INVITE_ACCEPTED: "invite_accepted",
+  ONBOARDING_COMPLETED: "onboarding_completed",
+  SEASON_PICKS_SUBMITTED: "season_picks_submitted",
   UPGRADE_MODAL_OPENED: "upgrade_modal_opened",
   UPGRADE_MODAL_CLOSED: "upgrade_modal_closed",
   SUBSCRIPTION_STARTED: "subscription_started",
   SUBSCRIPTION_CANCELLED: "subscription_cancelled",
   SUBSCRIPTION_RENEWED: "subscription_renewed",
+  PAYMENT_FAILED: "payment_failed",
 };
 
 export async function trackSubscriptionEvent(

@@ -28,6 +28,11 @@ import LeagueNameField from "../components/LeagueNameField";
 import {
   isLeagueSuspended,
 } from "../utils/leagueModeration";
+import AppLoading from "../components/common/AppLoading";
+import { Button } from "../components/ui";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
 
 export default function LeagueSettings() {
   const { leagueId } = useParams();
@@ -47,12 +52,21 @@ export default function LeagueSettings() {
   const [message, setMessage] =
     useState("");
 
+  const [loading, setLoading] =
+    useState(true);
+
+  const [notFound, setNotFound] =
+    useState(false);
+
   useEffect(() => {
     loadLeague();
     loadDeleteRequest();
   }, []);
 
   const loadLeague = async () => {
+    setLoading(true);
+    setNotFound(false);
+
     try {
       const leagueDoc = await getDoc(
         doc(db, "leagues", leagueId)
@@ -67,9 +81,21 @@ export default function LeagueSettings() {
         setLeagueName(
           data.leagueName || ""
         );
+      } else {
+        setLeague(null);
+        setNotFound(true);
       }
     } catch (error) {
       console.error(error);
+      setMessage(
+        getUserFacingError(
+          error,
+          "Unable to load league settings."
+        )
+      );
+      setLeague(null);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -102,15 +128,36 @@ export default function LeagueSettings() {
       }
     };
 
+  if (loading) {
+    return (
+      <AppLoading message="Loading league settings..." />
+    );
+  }
+
+  if (notFound) {
+    return (
+      <div className="sd-stadium-panel sd-stack sd-stack--lg">
+        <div className="sd-alert sd-alert--error">
+          This league could not be found.
+        </div>
+      </div>
+    );
+  }
+
   if (!league) {
     return (
-      <div
-        style={{
-          textAlign: "center",
-          marginTop: "50px",
-        }}
-      >
-        Loading League...
+      <div className="sd-stadium-panel sd-stack sd-stack--lg">
+        {message && (
+          <div className="sd-alert sd-alert--error">
+            {message}
+          </div>
+        )}
+        <Button
+          variant="secondary"
+          onClick={loadLeague}
+        >
+          Try Again
+        </Button>
       </div>
     );
   }
@@ -180,7 +227,12 @@ export default function LeagueSettings() {
       );
     } catch (error) {
       console.error(error);
-      setMessage(error.message);
+      setMessage(
+        getUserFacingError(
+          error,
+          "Unable to update league settings."
+        )
+      );
     }
   };
 
@@ -242,7 +294,12 @@ export default function LeagueSettings() {
         setDeleteReason("");
       } catch (error) {
         console.error(error);
-        setMessage(error.message);
+        setMessage(
+        getUserFacingError(
+          error,
+          "Unable to update league settings."
+        )
+      );
       }
     };
 

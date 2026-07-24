@@ -38,6 +38,9 @@ import {
   trackSubscriptionEvent,
 } from "../utils/subscriptionAnalytics";
 import {
+  getUserFacingError,
+} from "../utils/userFacingError";
+import {
   LEAGUE_TYPE_STANDARD,
   LEAGUE_TYPE_SEASON_LONG,
 } from "../utils/leagueTypes";
@@ -52,9 +55,15 @@ import {
   isFlagshipLeague,
 } from "../utils/flagshipLeague";
 import LeagueNameField from "../components/LeagueNameField";
+import {
+  createMemberJoinPayload,
+} from "../utils/memberJoinMetadata";
+import { useSystemMode } from "../hooks/useSystemMode";
 
 export default function CreateLeague() {
   const navigate = useNavigate();
+  const { currentWeek, mode } =
+    useSystemMode();
   const { isBetaMode } =
     useAppBetaMode();
   const [leagueName, setLeagueName] =
@@ -382,6 +391,11 @@ export default function CreateLeague() {
               "Player"
             ),
           totalPoints: 0,
+          ...createMemberJoinPayload({
+            currentWeek,
+            mode,
+            firstEligibleWeek: 1,
+          }),
         };
 
         await setDoc(
@@ -440,11 +454,19 @@ export default function CreateLeague() {
         setLeagueName("");
 
         loadUser();
+
+        navigate(
+          `/league/${leagueRef.id}/overview`,
+          { replace: true }
+        );
       } catch (error) {
         console.error(error);
 
         setMessage(
-          error.message
+          getUserFacingError(
+            error,
+            "Unable to create your league. Please try again."
+          )
         );
       }
     };

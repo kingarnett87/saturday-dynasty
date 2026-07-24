@@ -7,12 +7,10 @@ import { useSystemMode } from "../hooks/useSystemMode";
 import { auth } from "../firebase";
 import { isAdminUser } from "../utils/admin";
 import {
-  formatCountdown,
   formatETDateTime,
   getRosterCountdown,
   isArmyNavyLocked,
   getSeasonKickoffDate,
-  getAutoScoreScheduleLabel,
 } from "../utils/rosterWindows";
 
 export default function RosterLockStatus() {
@@ -117,28 +115,12 @@ export default function RosterLockStatus() {
         {rosterCountdown.windowText}
       </p>
 
-      <p className="sd-text">
-        <strong>{rosterCountdown.label}:</strong>{" "}
-        {formatCountdown(rosterCountdown.remainingMs)}
-      </p>
-
       {rosterCountdown.targetDate ? (
         <p className="sd-text sd-text--muted sd-text--sm">
           {rosterCountdown.isOpen ? "Lock" : "Unlock"} at{" "}
           {formatETDateTime(rosterCountdown.targetDate)}
         </p>
       ) : null}
-
-      <p className="sd-text sd-text--muted sd-text--sm">
-        Live scores auto-run every 5
-        minutes during the live scoring
-        window (
-        {getAutoScoreScheduleLabel(
-          mode,
-          currentWeek
-        )}
-        ).
-      </p>
 
       <p className="sd-text">
         <strong>Army/Navy Tiebreaker:</strong>{" "}

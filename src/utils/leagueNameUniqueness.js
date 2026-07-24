@@ -13,7 +13,7 @@ export const LEAGUE_NAME_MIN_LENGTH = 10;
 export const LEAGUE_NAME_MAX_LENGTH = 50;
 
 export const LEAGUE_NAME_HELPER_TEXT =
-  "League names must be at least 10 characters, unique, and family-friendly across Saturday Dynasty.";
+  "League names must be at least 10 characters, contain at least 2 numbers, be unique, and be family-friendly across Saturday Dynasty.";
 
 export const DUPLICATE_LEAGUE_NAME_MESSAGE =
   "A league with that name already exists.";
@@ -113,6 +113,23 @@ export function validateLeagueName(
     return {
       valid: false,
       error: `League names must be no more than ${LEAGUE_NAME_MAX_LENGTH} characters long.`,
+      trimmed,
+      normalized:
+        normalizeLeagueName(
+          trimmed
+        ),
+    };
+  }
+
+  const digitCount = (
+    trimmed.match(/\d/g) || []
+  ).length;
+
+  if (digitCount < 2) {
+    return {
+      valid: false,
+      error:
+        "League names must contain at least 2 numbers.",
       trimmed,
       normalized:
         normalizeLeagueName(

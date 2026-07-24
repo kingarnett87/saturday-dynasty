@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { createUserWithEmailAndPassword } from "firebase/auth";
 
 import {
@@ -29,8 +29,21 @@ import {
   buildNewUserSubscriptionFields,
 } from "../utils/subscriptionDefaults";
 import {
+  getUserFacingError,
+} from "../utils/userFacingError";
+import {
+  SUBSCRIPTION_ANALYTICS_EVENTS,
+  trackSubscriptionEvent,
+} from "../utils/subscriptionAnalytics";
+import {
   buildCoreUserProfileFields,
 } from "../utils/userProfileFields";
+import {
+  AGE_CONFIRMATION_LABEL,
+  getAgeEligibility,
+  getEarliestDateOfBirthInput,
+  getLatestEligibleDateOfBirth,
+} from "../utils/ageEligibility";
 
 export default function Register() {
   const navigate = useNavigate();
@@ -54,8 +67,29 @@ export default function Register() {
     setConfirmPassword] =
     useState("");
 
+  const [dateOfBirth, setDateOfBirth] =
+    useState("");
+
+  const [
+    ageConfirmed,
+    setAgeConfirmed,
+  ] = useState(false);
+
   const [error, setError] =
     useState("");
+
+  const maxDateOfBirth =
+    getLatestEligibleDateOfBirth();
+  const minDateOfBirth =
+    getEarliestDateOfBirthInput();
+
+  const ageEligibility = useMemo(
+    () =>
+      getAgeEligibility(
+        dateOfBirth
+      ),
+    [dateOfBirth]
+  );
 
   const states = [
     "Alabama",
@@ -140,6 +174,30 @@ export default function Register() {
       if (!state) {
         setError(
           "Please select a state."
+        );
+        return;
+      }
+
+      if (!dateOfBirth) {
+        setError(
+          "Date of birth is required."
+        );
+        return;
+      }
+
+      if (
+        !ageEligibility.isEligible
+      ) {
+        setError(
+          ageEligibility.message ||
+            "You must be at least 18 years old to create an account."
+        );
+        return;
+      }
+
+      if (!ageConfirmed) {
+        setError(
+          "Please confirm you meet the minimum age requirement."
         );
         return;
       }
@@ -278,6 +336,7 @@ export default function Register() {
             ),
             city,
             state,
+            dateOfBirth,
 
             // Verification
             emailVerified: false,
@@ -324,6 +383,11 @@ export default function Register() {
           }
         );
 
+        await trackSubscriptionEvent(
+          SUBSCRIPTION_ANALYTICS_EVENTS.ACCOUNT_CREATED,
+          userCredential.user
+        );
+
         const destination =
           await resolvePostAuthDestination(
             {
@@ -339,7 +403,7 @@ export default function Register() {
         console.error(err);
 
         setError(
-          err.message
+          getUserFacingError(err)
         );
       }
     };
@@ -389,7 +453,15 @@ export default function Register() {
             handleRegister
           }
         >
+          <label
+            className="sd-label"
+            htmlFor="register-username"
+          >
+            Username
+          </label>
+
           <input
+            id="register-username"
             type="text"
             placeholder="Username"
             value={username}
@@ -408,7 +480,15 @@ export default function Register() {
             {OFFENSIVE_LANGUAGE_MESSAGE}
           </p>
 
+          <label
+            className="sd-label"
+            htmlFor="register-city"
+          >
+            City
+          </label>
+
           <input
+            id="register-city"
             type="text"
             placeholder="City"
             value={city}
@@ -419,7 +499,15 @@ export default function Register() {
             }
           />
 
+          <label
+            className="sd-label"
+            htmlFor="register-state"
+          >
+            State
+          </label>
+
           <select
+            id="register-state"
             value={state}
             onChange={(e) =>
               setState(
@@ -449,7 +537,64 @@ export default function Register() {
             )}
           </select>
 
+          <label className="sd-auth-field-label">
+            Date of Birth
+          </label>
           <input
+            type="date"
+            value={dateOfBirth}
+            min={minDateOfBirth}
+            max={maxDateOfBirth}
+            onChange={(event) => {
+              setDateOfBirth(
+                event.target.value
+              );
+              setAgeConfirmed(false);
+            }}
+            required
+          />
+
+          <p
+            className={`sd-text sd-text--sm ${
+              dateOfBirth &&
+              !ageEligibility.isEligible
+                ? "sd-text--danger"
+                : "sd-text--muted"
+            }`}
+          >
+            {dateOfBirth
+              ? ageEligibility.message
+              : "You must be at least 18 years old to create an account."}
+          </p>
+
+          <label className="sd-auth-checkbox">
+            <input
+              type="checkbox"
+              checked={ageConfirmed}
+              disabled={
+                !ageEligibility.isEligible
+              }
+              onChange={(event) =>
+                setAgeConfirmed(
+                  event.target
+                    .checked
+                )
+              }
+            />
+            <span>
+              {AGE_CONFIRMATION_LABEL}
+            </span>
+          </label>
+
+          <label
+            className="sd-label"
+            htmlFor="register-email"
+          >
+            Email
+          </label>
+
+          <input
+            id="register-email"
             type="email"
             placeholder="Email"
             value={email}
@@ -460,7 +605,15 @@ export default function Register() {
             }
           />
 
+          <label
+            className="sd-label"
+            htmlFor="register-password"
+          >
+            Password
+          </label>
+
           <input
+            id="register-password"
             type="password"
             placeholder="Password"
             value={password}
@@ -471,7 +624,15 @@ export default function Register() {
             }
           />
 
+          <label
+            className="sd-label"
+            htmlFor="register-confirm-password"
+          >
+            Confirm Password
+          </label>
+
           <input
+            id="register-confirm-password"
             type="password"
             placeholder="Confirm Password"
             value={
@@ -486,6 +647,10 @@ export default function Register() {
 
           <button
             type="submit"
+            disabled={
+              !ageEligibility.isEligible ||
+              !ageConfirmed
+            }
           >
             Create Account
           </button>
@@ -496,7 +661,9 @@ export default function Register() {
         <p className="sd-text sd-text--muted sd-text--sm">
           Username Rules
           <br />
-          6-20 Characters
+          4-20 Characters
+          <br />
+          At Least 1 Number
           <br />
           Letters, Numbers,
           Underscores Only

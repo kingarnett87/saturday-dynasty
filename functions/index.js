@@ -1030,6 +1030,74 @@ exports.importWeekResults = onCall(
   }
 );
 
+async function refreshUpcomingGamesCore({
+  year,
+  week,
+  apiKey,
+}) {
+  const [
+    games,
+    pollWeeks,
+    linesByGameId,
+    teams,
+  ] = await Promise.all([
+    fetchGames(year, week, apiKey),
+    fetchRankings(
+      year,
+      week,
+      apiKey
+    ),
+    fetchLinesByGameIdOptional(
+      year,
+      week,
+      apiKey
+    ),
+    fetchTeams(year, apiKey),
+  ]);
+
+  const rankedSchools =
+    buildRankedSchools(
+      pollWeeks,
+      week
+    );
+  const rankings = buildRankingsMap(
+    pollWeeks,
+    week
+  );
+  const logos = buildLogoMap(teams);
+
+  const payload = buildUpcomingGamesPayload({
+    games,
+    linesByGameId,
+    rankings,
+    rankedSchools,
+    logos,
+    year,
+    week,
+  });
+
+  await firestore
+    .doc("settings/upcomingGames")
+    .set(payload, { merge: false });
+
+  const result = {
+    year,
+    week,
+    gameCount: payload.games.length,
+    rankedTeamCount:
+      rankedSchools.size,
+    linesAvailable:
+      linesByGameId.size > 0,
+  };
+
+  console.log(
+    "refreshUpcomingGames:",
+    result
+  );
+
+  return result;
+}
+
 exports.refreshUpcomingGames = onCall(
   {
     secrets: [cfbdApiKey],
@@ -1052,74 +1120,11 @@ exports.refreshUpcomingGames = onCall(
       );
     }
 
-    const [
-      games,
-      pollWeeks,
-      linesByGameId,
-      teams,
-    ] = await Promise.all([
-      fetchGames(year, week, apiKey),
-      fetchRankings(
-        year,
-        week,
-        apiKey
-      ),
-      fetchLinesByGameIdOptional(
-        year,
-        week,
-        apiKey
-      ),
-      fetchTeams(year, apiKey),
-    ]);
-
-    const rankedSchools =
-      buildRankedSchools(
-        pollWeeks,
-        week
-      );
-    const rankings = buildRankingsMap(
-      pollWeeks,
-      week
-    );
-    const logos = buildLogoMap(teams);
-
-    const payload = buildUpcomingGamesPayload({
-      games,
-      linesByGameId,
-      rankings,
-      rankedSchools,
-      logos,
+    return refreshUpcomingGamesCore({
       year,
       week,
+      apiKey,
     });
-
-    await firestore
-      .doc("settings/upcomingGames")
-      .set(payload, { merge: false });
-
-    console.log(
-      "refreshUpcomingGames:",
-      {
-        year,
-        week,
-        gameCount:
-          payload.games.length,
-        rankedTeamCount:
-          rankedSchools.size,
-        linesAvailable:
-          linesByGameId.size > 0,
-      }
-    );
-
-    return {
-      year,
-      week,
-      gameCount: payload.games.length,
-      rankedTeamCount:
-        rankedSchools.size,
-      linesAvailable:
-        linesByGameId.size > 0,
-    };
   }
 );
 
@@ -1363,14 +1368,9 @@ async function propagateUsernameChange(
   }
 }
 
-const APP_ALLOWED_ORIGINS = [
-  "http://localhost:5173",
-  "http://127.0.0.1:5173",
-  "https://saturday-dynasty.web.app",
-  "https://saturday-dynasty.firebaseapp.com",
-  "https://saturdaydynasty.com",
-  "https://www.saturdaydynasty.com",
-];
+const {
+  APP_ALLOWED_ORIGINS,
+} = require("./appUrls");
 
 const USERNAME_CHANGE_ALLOWED_ORIGINS =
   APP_ALLOWED_ORIGINS;
@@ -2195,6 +2195,27 @@ exports.sendLeagueInviteSMS = onRequest(
         }
 
         try {
+          const {
+            logSmsInviteStep,
+            maskPhoneNumber,
+            maskAccountSid,
+            maskFromNumber,
+          } = require("./smsInviteLogging");
+
+          logSmsInviteStep(
+            "function_invoked",
+            {
+              method: req.method,
+              origin:
+                req.headers.origin ||
+                null,
+              hasAuthorizationHeader:
+                Boolean(
+                  req.headers.authorization
+                ),
+            }
+          );
+
           const decodedToken =
             await verifyHttpAuth(req);
           const body =
@@ -2202,21 +2223,33 @@ exports.sendLeagueInviteSMS = onRequest(
             req.body ||
             {};
 
-          logger.info(
-            "sendLeagueInviteSMS function invoked",
+          logSmsInviteStep(
+            "auth_verified",
             {
-              hasAuth: Boolean(
-                decodedToken?.uid
-              ),
+              uid:
+                decodedToken?.uid ||
+                null,
+              email:
+                decodedToken?.email ||
+                null,
+            }
+          );
+
+          logSmsInviteStep(
+            "payload_received",
+            {
               uid:
                 decodedToken?.uid ||
                 null,
               leagueId:
                 body.leagueId ||
                 null,
-              hasPhoneNumber: Boolean(
+              phoneMasked: maskPhoneNumber(
                 body.phoneNumber
               ),
+              customMessageLength: String(
+                body.customMessage || ""
+              ).trim().length,
             }
           );
 
@@ -2231,7 +2264,40 @@ exports.sendLeagueInviteSMS = onRequest(
               fromNumber:
                 TWILIO_PHONE_NUMBER.value(),
             };
+
+            logSmsInviteStep(
+              "secrets_loaded",
+              {
+                uid:
+                  decodedToken?.uid ||
+                  null,
+                accountSidMasked:
+                  maskAccountSid(
+                    twilioConfig.accountSid
+                  ),
+                fromNumberMasked:
+                  maskFromNumber(
+                    twilioConfig.fromNumber
+                  ),
+                authTokenConfigured:
+                  Boolean(
+                    twilioConfig.authToken
+                  ),
+              }
+            );
           } catch (secretError) {
+            logSmsInviteStep(
+              "secrets_load_failed",
+              {
+                uid:
+                  decodedToken?.uid ||
+                  null,
+                message:
+                  secretError?.message ||
+                  null,
+              }
+            );
+
             logger.error(
               "sendLeagueInviteSMS secret read failed",
               {
@@ -2267,6 +2333,22 @@ exports.sendLeagueInviteSMS = onRequest(
               }
             );
 
+          logSmsInviteStep(
+            "function_completed",
+            {
+              uid:
+                decodedToken?.uid ||
+                null,
+              leagueId:
+                body.leagueId ||
+                null,
+              messageSid:
+                result?.sid || null,
+              deliveryStatus:
+                result?.status || null,
+            }
+          );
+
           sendJsonResponse(
             res,
             200,
@@ -2275,7 +2357,19 @@ exports.sendLeagueInviteSMS = onRequest(
         } catch (error) {
           console.error(error);
 
+          const {
+            logSmsInviteStep,
+          } = require("./smsInviteLogging");
+
           if (error instanceof HttpsError) {
+            logSmsInviteStep(
+              "function_error",
+              {
+                code: error.code,
+                message: error.message,
+              }
+            );
+
             logger.error(
               "sendLeagueInviteSMS http error",
               {
@@ -2286,6 +2380,16 @@ exports.sendLeagueInviteSMS = onRequest(
               }
             );
           } else {
+            logSmsInviteStep(
+              "function_error",
+              {
+                code: error?.code || null,
+                message:
+                  error?.message ||
+                  null,
+              }
+            );
+
             logger.error(
               "sendLeagueInviteSMS unexpected http error",
               {
@@ -2358,5 +2462,56 @@ exports.scheduledLiveScorePolling = onSchedule(
       apiKey,
       now: new Date(),
     });
+  }
+);
+
+exports.scheduledUpcomingGamesRefresh = onSchedule(
+  {
+    schedule: "0 */3 * * *",
+    timeZone: "America/New_York",
+    secrets: [cfbdApiKey],
+  },
+  async () => {
+    const systemSnap =
+      await firestore
+        .doc("settings/system")
+        .get();
+    const systemData =
+      systemSnap.data() || {};
+    const week = Number.isFinite(
+      Number(systemData.currentWeek)
+    )
+      ? Number(systemData.currentWeek)
+      : 0;
+    const year = 2026;
+
+    const apiKey =
+      cfbdApiKey.value() ||
+      process.env.CFBD_API_KEY;
+
+    if (!apiKey) {
+      logger.warn(
+        "scheduledUpcomingGamesRefresh: CFBD_API_KEY missing"
+      );
+      return {
+        skipped: "no-api-key",
+      };
+    }
+
+    try {
+      return await refreshUpcomingGamesCore(
+        {
+          year,
+          week,
+          apiKey,
+        }
+      );
+    } catch (error) {
+      logger.error(
+        "scheduledUpcomingGamesRefresh failed",
+        error
+      );
+      throw error;
+    }
   }
 );

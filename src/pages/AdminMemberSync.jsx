@@ -14,8 +14,14 @@ import {
 import { auth, db } from "../firebase";
 import PageNav from "../components/PageNav";
 import { isAdminUser } from "../utils/admin";
+import {
+  createMemberJoinPayload,
+} from "../utils/memberJoinMetadata";
+import { useSystemMode } from "../hooks/useSystemMode";
 
 export default function AdminMemberSync() {
+  const { currentWeek, mode } =
+    useSystemMode();
   const [rows, setRows] = useState([]);
   const [leaguesScanned, setLeaguesScanned] =
     useState(0);
@@ -211,6 +217,11 @@ export default function AdminMemberSync() {
             {
               email: row.email,
               totalPoints: 0,
+              ...createMemberJoinPayload({
+                currentWeek,
+                mode,
+                useMidseasonAddRule: true,
+              }),
             },
             { merge: true }
           );

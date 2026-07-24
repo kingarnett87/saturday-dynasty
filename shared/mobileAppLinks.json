@@ -1,0 +1,17 @@
+{
+  "routeToNativeApps": false,
+  "ios": {
+    "bundleId": "com.saturdaydynasty.app",
+    "appleTeamId": null,
+    "appStoreUrl": null
+  },
+  "android": {
+    "packageName": "com.saturdaydynasty.app",
+    "playStoreUrl": null,
+    "sha256CertFingerprints": []
+  },
+  "universalLinkPaths": [
+    "/join/*",
+    "/join"
+  ]
+}

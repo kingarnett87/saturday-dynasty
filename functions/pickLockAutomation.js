@@ -2,16 +2,10 @@ const {
   FieldValue,
 } = require("firebase-admin/firestore");
 
-const ROSTER_TIMEZONE =
-  "America/New_York";
-
-const SEASON_KICKOFF_ET = {
-  year: 2026,
-  month: 8,
-  day: 29,
-  hour: 12,
-  minute: 0,
-};
+const {
+  getSeasonKickoffDate,
+  isRosterWindowOpen,
+} = require("../shared/weeklyPickLock.cjs");
 
 const CONFERENCE_PICK_FIELDS = [
   "secTeam",
@@ -20,231 +14,6 @@ const CONFERENCE_PICK_FIELDS = [
   "big12Team",
   "g5Team",
 ];
-
-function toETDateParts(date) {
-  const parts =
-    new Intl.DateTimeFormat(
-      "en-US",
-      {
-        timeZone:
-          ROSTER_TIMEZONE,
-        year: "numeric",
-        month: "numeric",
-        day: "numeric",
-        hour: "numeric",
-        minute: "numeric",
-        second: "numeric",
-        hour12: false,
-      }
-    ).formatToParts(date);
-
-  const value = (type) =>
-    Number(
-      parts.find(
-        (part) =>
-          part.type === type
-      )?.value
-    );
-
-  return {
-    year: value("year"),
-    month: value("month"),
-    day: value("day"),
-    hour:
-      value("hour") % 24,
-    minute: value("minute"),
-    second: value("second"),
-  };
-}
-
-function getETWeekday(date) {
-  const weekday =
-    new Intl.DateTimeFormat(
-      "en-US",
-      {
-        timeZone:
-          ROSTER_TIMEZONE,
-        weekday: "short",
-      }
-    ).format(date);
-
-  const map = {
-    Sun: 0,
-    Mon: 1,
-    Tue: 2,
-    Wed: 3,
-    Thu: 4,
-    Fri: 5,
-    Sat: 6,
-  };
-
-  return map[weekday];
-}
-
-function etToDate(
-  year,
-  month,
-  day,
-  hour,
-  minute,
-  second = 0
-) {
-  const want = {
-    year,
-    month,
-    day,
-    hour,
-    minute,
-    second,
-  };
-
-  let utc = Date.UTC(
-    year,
-    month - 1,
-    day,
-    hour + 5,
-    minute,
-    second
-  );
-
-  for (
-    let attempt = 0;
-    attempt < 6;
-    attempt += 1
-  ) {
-    const got =
-      toETDateParts(
-        new Date(utc)
-      );
-
-    if (
-      got.year ===
-        want.year &&
-      got.month ===
-        want.month &&
-      got.day ===
-        want.day &&
-      got.hour ===
-        want.hour &&
-      got.minute ===
-        want.minute &&
-      got.second ===
-        want.second
-    ) {
-      return new Date(utc);
-    }
-
-    const gotValue = Date.UTC(
-      got.year,
-      got.month - 1,
-      got.day,
-      got.hour,
-      got.minute,
-      got.second
-    );
-
-    const wantValue = Date.UTC(
-      want.year,
-      want.month - 1,
-      want.day,
-      want.hour,
-      want.minute,
-      want.second
-    );
-
-    utc -=
-      gotValue - wantValue;
-  }
-
-  return new Date(utc);
-}
-
-function shiftETDate(
-  year,
-  month,
-  day,
-  dayOffset
-) {
-  const anchor = etToDate(
-    year,
-    month,
-    day,
-    12,
-    0,
-    0
-  );
-
-  const shifted = new Date(
-    anchor.getTime() +
-      dayOffset *
-        86400000
-  );
-
-  const parts =
-    toETDateParts(shifted);
-
-  return {
-    year: parts.year,
-    month: parts.month,
-    day: parts.day,
-  };
-}
-
-function getSeasonKickoffDate() {
-  return etToDate(
-    SEASON_KICKOFF_ET.year,
-    SEASON_KICKOFF_ET.month,
-    SEASON_KICKOFF_ET.day,
-    SEASON_KICKOFF_ET.hour,
-    SEASON_KICKOFF_ET.minute,
-    0
-  );
-}
-
-function isRosterWindowOpen(
-  now = new Date()
-) {
-  const weekday =
-    getETWeekday(now);
-  const parts =
-    toETDateParts(now);
-
-  const sunday = shiftETDate(
-    parts.year,
-    parts.month,
-    parts.day,
-    -weekday
-  );
-
-  const tuesday = shiftETDate(
-    sunday.year,
-    sunday.month,
-    sunday.day,
-    2
-  );
-
-  const windowStart = etToDate(
-    sunday.year,
-    sunday.month,
-    sunday.day,
-    3,
-    0,
-    0
-  );
-  const windowEnd = etToDate(
-    tuesday.year,
-    tuesday.month,
-    tuesday.day,
-    21,
-    0,
-    0
-  );
-
-  return (
-    now >= windowStart &&
-    now <= windowEnd
-  );
-}
 
 function hasCompleteTeamPicks(
   memberData = {}
@@ -354,6 +123,9 @@ async function enforcePickLocksCore(
   const rosterPickOverride =
     systemData.rosterPickOverride ||
     "auto";
+  const currentWeek = Number(
+    systemData.currentWeek ?? 1
+  );
   const systemArmyNavyLocked =
     systemData.armyNavyLocked ===
     true;
@@ -364,7 +136,11 @@ async function enforcePickLocksCore(
   const conferenceDeadlineReached =
     rosterPickOverride ===
       "locked" ||
-    !isRosterWindowOpen(now);
+    !isRosterWindowOpen(now, {
+      mode: "live",
+      currentWeek,
+      rosterPickOverride,
+    });
 
   let membersUpdated = 0;
   let conferenceLocks = 0;

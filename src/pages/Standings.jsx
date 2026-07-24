@@ -25,6 +25,10 @@ import {
   getPlayerRank,
   getRankIndicator,
 } from "../utils/standingsDisplay";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
+import { Button } from "../components/ui";
 
 function RankIndicator({ player }) {
   const indicator =
@@ -167,12 +171,16 @@ export default function Standings() {
   const [standings, setStandings] = useState([]);
   const [league, setLeague] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
   useEffect(() => {
     loadStandings();
   }, [leagueId]);
 
   const loadStandings = async () => {
+    setLoading(true);
+    setError(null);
+
     try {
       const leagueDoc = await getDoc(
         doc(db, "leagues", leagueId)
@@ -203,13 +211,23 @@ export default function Standings() {
         )
       );
 
+      const membersById = new Map(
+        membersSnapshot.docs.map(
+          (memberDoc) => [
+            memberDoc.id,
+            memberDoc.data(),
+          ]
+        )
+      );
+
       let weeklyScoreTotals =
         new Map();
 
       try {
         weeklyScoreTotals =
           await getWeeklyScoreTotalsForLeague(
-            leagueId
+            leagueId,
+            membersById
           );
       } catch (weeklyScoreError) {
         console.warn(
@@ -271,8 +289,15 @@ export default function Standings() {
           })
         )
       );
-    } catch (error) {
-      console.error(error);
+    } catch (loadError) {
+      console.error(loadError);
+      setError(
+        getUserFacingError(
+          loadError,
+          "Unable to load standings. Please try again."
+        )
+      );
+      setStandings([]);
     }
 
     setLoading(false);
@@ -281,6 +306,22 @@ export default function Standings() {
   if (loading) {
     return (
       <AppLoading message="Loading standings..." />
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="sd-standings sd-stadium-panel sd-stack sd-stack--lg">
+        <div className="sd-alert sd-alert--error">
+          {error}
+        </div>
+        <Button
+          variant="secondary"
+          onClick={loadStandings}
+        >
+          Try Again
+        </Button>
+      </div>
     );
   }
 

@@ -327,6 +327,7 @@ export default function OfficialFAQ() {
             >
               <li>Be unique</li>
               <li>Be at least 10 characters long</li>
+              <li>Contain at least 2 numbers</li>
               <li>Be family friendly</li>
               <li>Follow community guidelines</li>
             </ul>
@@ -353,8 +354,8 @@ export default function OfficialFAQ() {
           <FaqItem question="Are usernames moderated?">
             <p>
               A: Yes. Usernames must be family
-              friendly and follow community
-              standards.
+              friendly, contain at least 1 number,
+              and follow community standards.
             </p>
           </FaqItem>
 

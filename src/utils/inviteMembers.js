@@ -1,7 +1,15 @@
 import {
+  buildLeagueInviteUrl,
+  buildProductionLeagueInviteUrl,
+} from "../config/appLinks";
+import {
   sendLeagueInviteSMSCallable,
   sendLeagueInvitesCallable,
 } from "./callableFunctions";
+import {
+  logSmsInviteStep,
+  maskPhoneNumber,
+} from "./smsInviteLogging";
 
 export function buildInviteLink(
   leagueCode
@@ -16,13 +24,22 @@ export function buildInviteLink(
     return "";
   }
 
-  const origin =
-    typeof window !== "undefined"
-      ? window.location.origin
-      : "https://saturday-dynasty.web.app";
+  if (typeof window !== "undefined") {
+    return buildLeagueInviteUrl(
+      code,
+      window.location.origin
+    );
+  }
 
-  return `${origin}/join-league?code=${encodeURIComponent(code)}`;
+  return buildProductionLeagueInviteUrl(
+    code
+  );
 }
+
+export {
+  buildLeagueInviteUrl,
+  buildProductionLeagueInviteUrl,
+} from "../config/appLinks";
 
 export function buildInvitationMessage({
   leagueName,
@@ -75,7 +92,9 @@ export function buildSmsInvitationBody({
     leagueCode || "",
     "",
     "Join:",
-    "https://saturdaydynasty.com/join",
+    buildProductionLeagueInviteUrl(
+      leagueCode
+    ),
   ];
 
   const trimmedMessage =
@@ -469,11 +488,37 @@ export async function sendLeagueInviteSMS({
   phoneNumber,
   customMessage = "",
 }) {
-  return sendLeagueInviteSMSCallable({
-    leagueId,
-    phoneNumber,
-    customMessage,
-  });
+  logSmsInviteStep(
+    "client_send_started",
+    {
+      leagueId: leagueId || null,
+      phoneMasked: maskPhoneNumber(
+        phoneNumber
+      ),
+      customMessageLength: String(
+        customMessage || ""
+      ).trim().length,
+    }
+  );
+
+  const result =
+    await sendLeagueInviteSMSCallable({
+      leagueId,
+      phoneNumber,
+      customMessage,
+    });
+
+  logSmsInviteStep(
+    "client_send_completed",
+    {
+      leagueId: leagueId || null,
+      sid: result?.sid || null,
+      deliveryStatus:
+        result?.status || null,
+    }
+  );
+
+  return result;
 }
 
 export async function copyToClipboard(

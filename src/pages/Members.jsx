@@ -10,6 +10,8 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
+import AppLoading from "../components/common/AppLoading";
+import { Button, Card } from "../components/ui";
 
 import {
   canViewTiebreaker,
@@ -21,6 +23,9 @@ import {
 import {
   isOfficialLeague,
 } from "../utils/officialLeague";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
 
 export default function Members() {
   const { leagueId } = useParams();
@@ -28,16 +33,31 @@ export default function Members() {
   const [members, setMembers] = useState([]);
   const [hideOwner, setHideOwner] =
     useState(false);
+  const [loading, setLoading] =
+    useState(true);
+  const [error, setError] =
+    useState(null);
 
   useEffect(() => {
     loadMembers();
-  }, []);
+  }, [leagueId]);
 
   const loadMembers = async () => {
+    setLoading(true);
+    setError(null);
+
     try {
       const leagueDoc = await getDoc(
         doc(db, "leagues", leagueId)
       );
+
+      if (!leagueDoc.exists()) {
+        setError(
+          "This league could not be found."
+        );
+        setMembers([]);
+        return;
+      }
 
       const leagueData =
         leagueDoc.data();
@@ -82,10 +102,41 @@ export default function Members() {
       );
 
       setMembers(memberList);
-    } catch (error) {
-      console.error(error);
+    } catch (loadError) {
+      console.error(loadError);
+      setError(
+        getUserFacingError(
+          loadError,
+          "Unable to load league members. Please try again."
+        )
+      );
+      setMembers([]);
+    } finally {
+      setLoading(false);
     }
   };
+
+  if (loading) {
+    return (
+      <AppLoading message="Loading league members..." />
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="sd-stadium-panel sd-stack sd-stack--lg">
+        <div className="sd-alert sd-alert--error">
+          {error}
+        </div>
+        <Button
+          variant="secondary"
+          onClick={loadMembers}
+        >
+          Try Again
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <div className="sd-stadium-panel sd-stack sd-stack--lg">
@@ -93,107 +144,99 @@ export default function Members() {
         🏈 League Members
       </h1>
 
-      <h3>
+      <p className="sd-text sd-text--muted">
         Total Members: {members.length}
-      </h3>
+      </p>
 
-      <br />
-
-      {members.map((member, index) => (
-        <div
-          key={member.id}
-          style={{
-            border: "1px solid #ccc",
-            borderRadius: "10px",
-            padding: "20px",
-            marginBottom: "20px",
-          }}
-        >
-          <h2>
-            #{index + 1} {member.username}
-
+      {members.length === 0 ? (
+        <Card title="No Members Yet">
+          <p className="sd-text">
+            Members will appear here once
+            players join the league.
+          </p>
+        </Card>
+      ) : (
+        members.map((member, index) => (
+          <Card
+            key={member.id}
+            title={`#${index + 1} ${member.username}${
+              member.isOwner &&
+              !hideOwner
+                ? " 👑"
+                : ""
+            }`}
+          >
             {member.isOwner &&
               !hideOwner && (
-              <span
-                style={{
-                  color: "gold",
-                  marginLeft: "10px",
-                  fontSize: "18px",
-                }}
-              >
-                👑 League Owner
-              </span>
+              <p className="sd-text sd-text--sm sd-text--muted">
+                League Owner
+              </p>
             )}
-          </h2>
 
-          <p>
-            📍 {member.city}, {member.state}
-          </p>
-
-          <p>
-            <strong>Total Points:</strong>{" "}
-            {member.totalPoints || 0}
-          </p>
-
-          <hr />
-
-          <h3>Selected Teams</h3>
-
-          <p>
-            <strong>SEC:</strong>{" "}
-            {member.secTeam || "-"}
-          </p>
-
-          <p>
-            <strong>Big Ten:</strong>{" "}
-            {member.bigTenTeam || "-"}
-          </p>
-
-          <p>
-            <strong>ACC:</strong>{" "}
-            {member.accTeam || "-"}
-          </p>
-
-          <p>
-            <strong>Big 12:</strong>{" "}
-            {member.big12Team || "-"}
-          </p>
-
-          <p>
-            <strong>Group of 5:</strong>{" "}
-            {member.g5Team || "-"}
-          </p>
-
-          <hr />
-
-          <h3>Tiebreaker</h3>
-
-          {canViewTiebreaker(
-            member.id,
-            auth.currentUser
-          ) ? (
-            <>
-              <p>
-                <strong>Army:</strong>{" "}
-                {member.armyScore ?? "-"}
-              </p>
-
-              <p>
-                <strong>Navy:</strong>{" "}
-                {member.navyScore ?? "-"}
-              </p>
-            </>
-          ) : (
-            <p>
-              {hasTiebreakerSubmission(
-                member
-              )
-                ? "Tiebreaker Submitted"
-                : "-"}
+            <p className="sd-text">
+              📍 {member.city}, {member.state}
             </p>
-          )}
-        </div>
-      ))}
+
+            <p className="sd-text">
+              <strong>Total Points:</strong>{" "}
+              {member.totalPoints || 0}
+            </p>
+
+            <h3 className="sd-heading sd-heading--sm">
+              Selected Teams
+            </h3>
+
+            <p className="sd-text">
+              <strong>SEC:</strong>{" "}
+              {member.secTeam || "-"}
+            </p>
+            <p className="sd-text">
+              <strong>Big Ten:</strong>{" "}
+              {member.bigTenTeam || "-"}
+            </p>
+            <p className="sd-text">
+              <strong>ACC:</strong>{" "}
+              {member.accTeam || "-"}
+            </p>
+            <p className="sd-text">
+              <strong>Big 12:</strong>{" "}
+              {member.big12Team || "-"}
+            </p>
+            <p className="sd-text">
+              <strong>Group of 5:</strong>{" "}
+              {member.g5Team || "-"}
+            </p>
+
+            <h3 className="sd-heading sd-heading--sm">
+              Tiebreaker
+            </h3>
+
+            {canViewTiebreaker(
+              member.id,
+              auth.currentUser
+            ) ? (
+              <>
+                <p className="sd-text">
+                  <strong>Army:</strong>{" "}
+                  {member.armyScore ?? "-"}
+                </p>
+                <p className="sd-text">
+                  <strong>Navy:</strong>{" "}
+                  {member.navyScore ?? "-"}
+                </p>
+              </>
+            ) : (
+              <p className="sd-text">
+                {hasTiebreakerSubmission(
+                  member
+                )
+                  ? "Tiebreaker Submitted"
+                  : "-"}
+              </p>
+            )}
+          </Card>
+        ))
+      )}
     </div>
   );
 }

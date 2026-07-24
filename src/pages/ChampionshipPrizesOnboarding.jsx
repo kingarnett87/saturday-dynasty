@@ -32,6 +32,13 @@ import { resolvePendingChampionshipSubmission } from "../utils/resolvePendingCha
 import { submitFlagshipOnboardingPicks } from "../utils/submitFlagshipOnboardingPicks";
 import { useSystemMode } from "../hooks/useSystemMode";
 import { isRosterEditable } from "../utils/rosterWindows";
+import {
+  SUBSCRIPTION_ANALYTICS_EVENTS,
+  trackSubscriptionEvent,
+} from "../utils/subscriptionAnalytics";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
 
 function readInitialPendingSubmission(
   locationState
@@ -281,14 +288,26 @@ export default function ChampionshipPrizesOnboarding() {
         refreshedStatus
       );
 
+      await trackSubscriptionEvent(
+        SUBSCRIPTION_ANALYTICS_EVENTS.SEASON_PICKS_SUBMITTED,
+        currentUser
+      );
+
+      await trackSubscriptionEvent(
+        SUBSCRIPTION_ANALYTICS_EVENTS.ONBOARDING_COMPLETED,
+        currentUser
+      );
+
       navigate("/dashboard", {
         replace: true,
       });
     } catch (submitError) {
       console.error(submitError);
       setError(
-        submitError.message ||
+        getUserFacingError(
+          submitError,
           "Unable to complete onboarding. Please try again."
+        )
       );
     } finally {
       setSubmitting(false);

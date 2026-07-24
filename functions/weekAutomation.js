@@ -19,6 +19,11 @@ const LIVE_WEEK_1_POLLING = {
   endMinute: 0,
 };
 
+const {
+  filterEligibleScores,
+  isWeeklyPickLeague,
+} = require("../shared/memberJoinScoring.cjs");
+
 const MEMBER_PICK_FIELDS = [
   "secTeam",
   "bigTenTeam",
@@ -312,6 +317,9 @@ async function processLeagueScoresCore(
 
   for (const leagueDoc of leaguesSnapshot.docs) {
     const leagueId = leagueDoc.id;
+    const leagueData = leagueDoc.data() || {};
+    const applyJoinEligibility =
+      isWeeklyPickLeague(leagueData);
     const membersSnapshot =
       await firestore
         .collection(
@@ -329,16 +337,25 @@ async function processLeagueScoresCore(
 
       let totalPoints = 0;
 
-      for (const score of scores) {
-        if (
-          !scoreMatchesMember(
-            score,
-            memberTeams
-          )
-        ) {
-          continue;
-        }
+      const eligibleScores =
+        applyJoinEligibility
+          ? filterEligibleScores(
+              scores.filter((score) =>
+                scoreMatchesMember(
+                  score,
+                  memberTeams
+                )
+              ),
+              memberData
+            )
+          : scores.filter((score) =>
+              scoreMatchesMember(
+                score,
+                memberTeams
+              )
+            );
 
+      for (const score of eligibleScores) {
         totalPoints +=
           Number(score.points) || 0;
       }

@@ -1,4 +1,7 @@
-import { useEffect, useState } from "react";
+import {
+  useEffect,
+  useState,
+} from "react";
 import {
   Navigate,
   useLocation,
@@ -31,7 +34,12 @@ import {
 import AppLoading from "./common/AppLoading";
 import BetaModeNotice from "./common/BetaModeNotice";
 import MobileChromeLayout from "./layout/MobileChromeLayout";
+import PendingLeagueInviteHandler from "./PendingLeagueInviteHandler";
 import { useSystemMode } from "../hooks/useSystemMode";
+import {
+  hasPendingLeagueInvite,
+  savePendingLeagueInvite,
+} from "../utils/pendingLeagueInvite";
 
 export default function ProtectedRoute({
   children,
@@ -63,6 +71,11 @@ export default function ProtectedRoute({
         })
       ) ?? undefined
     );
+
+  const [
+    pendingInviteHandled,
+    setPendingInviteHandled,
+  ] = useState(false);
 
   const onChampionshipOnboardingPage =
     location.pathname ===
@@ -239,9 +252,32 @@ export default function ProtectedRoute({
   }
 
   if (!sessionUser) {
+    const inviteCode =
+      new URLSearchParams(
+        location.search
+      ).get("code");
+
+    if (
+      location.pathname ===
+        "/join-league" &&
+      inviteCode
+    ) {
+      savePendingLeagueInvite({
+        code: inviteCode,
+        source: "protected_route",
+      });
+    }
+
     return (
       <MobileChromeLayout>
-        <Navigate to="/login" />
+        <Navigate
+          to="/login"
+          state={{
+            from:
+              location.pathname +
+              location.search,
+          }}
+        />
       </MobileChromeLayout>
     );
   }
@@ -366,6 +402,28 @@ export default function ProtectedRoute({
         </MobileChromeLayout>
       );
     }
+  }
+
+  const shouldResumePendingInvite =
+    hasFullAccess &&
+    !isAdmin &&
+    hasPendingLeagueInvite() &&
+    !pendingInviteHandled;
+
+  if (shouldResumePendingInvite) {
+    return (
+      <MobileChromeLayout>
+        <PendingLeagueInviteHandler
+          user={sessionUser}
+          enabled
+          onComplete={() =>
+            setPendingInviteHandled(
+              true
+            )
+          }
+        />
+      </MobileChromeLayout>
+    );
   }
 
   return (

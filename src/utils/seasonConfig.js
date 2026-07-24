@@ -17,6 +17,10 @@ export const SEASON_CONFIG = {
   },
 };
 
+/** CFBD schedule year for dashboard upcoming games (always 2026). */
+export const UPCOMING_GAMES_SEASON =
+  SEASON_CONFIG.live.season;
+
 export function getSeasonConfig(
   mode = "beta"
 ) {

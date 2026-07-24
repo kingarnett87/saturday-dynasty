@@ -20,6 +20,10 @@ import { applySystemSettingsPatch } from "../hooks/useSystemMode";
 import { isAdminUser } from "../utils/admin";
 import { backfillOfficialLeagueMembers } from "../utils/backfillOfficialLeagueMembers";
 import { repairOfficialLeagueFlag } from "../utils/repairOfficialLeague";
+import {
+  syncOfficialLeagueDemoPopulation,
+} from "../utils/demoLeaguePopulation";
+import { DEFAULT_DEMO_TARGET } from "../utils/demoUserGenerator";
 import { writeSystemSettings } from "../utils/systemSettingsWrite";
 import {
   parseArmyNavyLocked,
@@ -34,6 +38,7 @@ import {
   getSeasonConfig,
   getSeasonWeekRangeLabel,
   getSeasonYear,
+  UPCOMING_GAMES_SEASON,
 } from "../utils/seasonConfig";
 
 import {
@@ -69,6 +74,7 @@ export default function AdminDashboard() {
     userCount,
     leagueCount,
     memberCount,
+    leagues,
     activityCount,
     lastImportWeek,
     lastProcessedWeek,
@@ -141,6 +147,16 @@ export default function AdminDashboard() {
   const [
     clearPicksResult,
     setClearPicksResult,
+  ] = useState("");
+
+  const [
+    demoPopulationRunning,
+    setDemoPopulationRunning,
+  ] = useState(false);
+
+  const [
+    demoPopulationResult,
+    setDemoPopulationResult,
   ] = useState("");
 
   const missionControlLoading =
@@ -272,14 +288,14 @@ export default function AdminDashboard() {
     try {
       setClearPicksRunning(true);
       setClearPicksResult(
-        "Clearing picks and removing non-admin users from all leagues..."
+        "Clearing picks, league activity, and removing non-admin users from all leagues..."
       );
 
       const result =
         await clearAllUserPicks();
 
       setClearPicksResult(
-        `All non-admin users cleared from leagues.\n\nLeagues processed: ${result.leaguesProcessed}\nLeague memberships removed: ${result.leagueMembershipsRemoved}\nMember records deleted: ${result.membersRemoved}\nMembers skipped (admin): ${result.membersSkipped}\nUser records reset: ${result.usersCleared}\nUsers skipped (admin): ${result.usersSkipped}`
+        `All non-admin users cleared from leagues.\n\nLeagues processed: ${result.leaguesProcessed}\nLeague memberships removed: ${result.leagueMembershipsRemoved}\nMember records deleted: ${result.membersRemoved}\nActivity items deleted: ${result.activityItemsDeleted}\nMembers skipped (admin): ${result.membersSkipped}\nUser records reset: ${result.usersCleared}\nUsers skipped (admin): ${result.usersSkipped}`
       );
     } catch (error) {
       console.error(error);
@@ -744,9 +760,10 @@ export default function AdminDashboard() {
       setRefreshGamesResult("");
 
       try {
-        const week = Number(
-          currentWeek ||
-            getMinWeek(systemMode)
+        const week = parseCurrentWeek(
+          currentWeek,
+          getMinWeek(systemMode),
+          systemMode
         );
         const result =
           await refreshUpcomingGamesForWeek(
@@ -756,7 +773,7 @@ export default function AdminDashboard() {
 
         setRefreshGamesResult(
           [
-            `${getSeasonYear(systemMode)} Week ${result.week} schedule refreshed.`,
+            `${UPCOMING_GAMES_SEASON} Week ${result.week} schedule refreshed.`,
             `Games stored: ${result.gameCount}`,
             `Ranked teams: ${result.rankedTeamCount}`,
             result.linesAvailable
@@ -854,6 +871,45 @@ export default function AdminDashboard() {
       }
     };
 
+  const runDemoPopulationSync =
+    async () => {
+      const confirmed =
+        window.confirm(
+          `Sync demo players for the Official Full Season Pick league?\n\nTarget population: ${DEFAULT_DEMO_TARGET}\nReal members are preserved. Demo players fill remaining spots and are removed when real users join.`
+        );
+
+      if (!confirmed) {
+        return;
+      }
+
+      setDemoPopulationRunning(true);
+      setDemoPopulationResult("");
+
+      try {
+        const result =
+          await syncOfficialLeagueDemoPopulation();
+
+        setDemoPopulationResult(
+          [
+            `League: ${result.leagueName}`,
+            `Real Members: ${result.realMembers}`,
+            `Desired Demo Count: ${result.desiredDemoCount}`,
+            `Demo Added: ${result.added}`,
+            `Demo Removed: ${result.removed}`,
+            `Final Demo Count: ${result.finalDemoCount}`,
+          ].join("\n")
+        );
+      } catch (error) {
+        console.error(error);
+        setDemoPopulationResult(
+          error?.message ||
+            "Demo population sync failed."
+        );
+      } finally {
+        setDemoPopulationRunning(false);
+      }
+    };
+
   return (
     <AppShell>
       <PageNav showDashboard={false} />
@@ -870,6 +926,7 @@ export default function AdminDashboard() {
         userCount={userCount}
         leagueCount={leagueCount}
         memberCount={memberCount}
+        leagues={leagues}
         armyNavyLocked={armyNavyLocked}
         rosterPickOverride={rosterPickOverride}
         lastImportWeek={lastImportWeek}
@@ -1180,6 +1237,46 @@ export default function AdminDashboard() {
         <hr className="sd-divider" />
 
         <h3 className="sd-heading sd-heading--sm">
+          Official League Demo Population
+        </h3>
+        <p className="sd-text sd-text--muted sd-text--sm">
+          Maintains {DEFAULT_DEMO_TARGET} total
+          members in the official league by
+          filling unused spots with demo players.
+          Demo users never authenticate and are
+          excluded from platform member counts.
+        </p>
+        <Button
+          variant="secondary"
+          onClick={
+            runDemoPopulationSync
+          }
+          disabled={
+            demoPopulationRunning
+          }
+          style={{
+            margin: "var(--sd-space-md) 0",
+          }}
+        >
+          {demoPopulationRunning
+            ? "Syncing Demo Population..."
+            : "Sync Official League Demo Players"}
+        </Button>
+
+        {demoPopulationResult && (
+          <div
+            className="sd-alert sd-alert--info"
+            style={{
+              whiteSpace: "pre-line",
+            }}
+          >
+            {demoPopulationResult}
+          </div>
+        )}
+
+        <hr className="sd-divider" />
+
+        <h3 className="sd-heading sd-heading--sm">
           Current Week
         </h3>
         <p className="sd-text sd-text--muted sd-text--sm">
@@ -1333,7 +1430,8 @@ export default function AdminDashboard() {
         <p className="sd-text sd-text--muted sd-text--sm">
           Removes every non-admin user from all
           leagues, deletes their member records,
-          and resets official pick completion
+          clears all league activity feeds, and
+          resets official pick completion
           flags. Admin accounts are preserved.
         </p>
         <Button

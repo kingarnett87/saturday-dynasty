@@ -73,10 +73,13 @@ export default function UpcomingGamesBoard({
 }) {
   const {
     games,
-    week,
+    week: snapshotWeek,
+    displayWeek,
+    requestedWeek,
     loading,
     isStale,
     isFallback,
+    isLive,
   } = useUpcomingGames();
 
   const userPicks = useMemo(
@@ -134,22 +137,30 @@ export default function UpcomingGamesBoard({
         </h2>
         {showWeekLabel && (
           <span className="sd-upcoming-games__week">
-            Week {week}
+            Week {displayWeek}
+            {isLive && (
+              <span className="sd-upcoming-games__live-dot">
+                {" "}
+                · Live
+              </span>
+            )}
           </span>
         )}
       </div>
 
       {isStale && (
         <p className="sd-upcoming-games__status">
-          Schedule refresh pending for Week{" "}
-          {week}.
+          Showing Week {snapshotWeek} schedule
+          until Week{" "}
+          {requestedWeek ?? displayWeek} live
+          data refreshes.
         </p>
       )}
 
       {isFallback && !isStale && (
         <p className="sd-upcoming-games__status sd-upcoming-games__status--muted">
           Showing preview schedule until live
-          data refreshes.
+          Week {displayWeek} data refreshes.
         </p>
       )}
 

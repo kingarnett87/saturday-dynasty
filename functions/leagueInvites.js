@@ -1,69 +1,12 @@
 const { HttpsError } = require("firebase-functions/v2/https");
-
-const TIER_RANK = {
-  free: 0,
-  basic: 1,
-  premium: 2,
-  pro: 3,
-  elite: 4,
-};
-
-const OWNER_PLAN_TO_TIER = {
-  None: "free",
-  Basic: "basic",
-  Premium: "premium",
-  Pro: "pro",
-  Elite: "elite",
-};
-
-function resolveUserTier(userData = {}) {
-  if (userData.subscriptionTier) {
-    return userData.subscriptionTier;
-  }
-
-  return (
-    OWNER_PLAN_TO_TIER[
-      userData.ownerPlan
-    ] || "free"
-  );
-}
-
-function tierAtLeast(
-  tier,
-  minimumTier
-) {
-  return (
-    (TIER_RANK[tier] ?? 0) >=
-    (TIER_RANK[minimumTier] ?? 0)
-  );
-}
-
-function getInviteAccessForUser(
-  userData = {}
-) {
-  const tier =
-    resolveUserTier(userData);
-
-  return {
-    tier,
-    canCopyInviteLink:
-      tierAtLeast(
-        tier,
-        "premium"
-      ),
-    canNativeShare: tierAtLeast(
-      tier,
-      "premium"
-    ),
-    canSendEmailInvites:
-      tierAtLeast(tier, "pro"),
-    canSendTextInvites:
-      tierAtLeast(
-        tier,
-        "elite"
-      ),
-  };
-}
+const {
+  buildJoinLeagueUrl,
+  DEFAULT_EMAIL_FROM,
+} = require("./appUrls");
+const {
+  assertInvitePermission,
+  getInviteAccessForUser,
+} = require("./inviteAuthorization");
 
 async function sendEmail({
   to,
@@ -84,7 +27,7 @@ async function sendEmail({
 
   const from =
     process.env.SUBSCRIPTION_EMAIL_FROM ||
-    "Saturday Dynasty <notifications@saturdaydynasty.com>";
+    DEFAULT_EMAIL_FROM;
 
   const response = await fetch(
     "https://api.resend.com/emails",
@@ -265,31 +208,14 @@ async function sendLeagueInvitesCore(
     userSnap.data() || {};
   const league =
     leagueSnap.data() || {};
-  const inviteAccess =
-    getInviteAccessForUser(
-      userData
-    );
 
-  const isOwner =
-    league.owner === userEmail ||
-    league.ownerId === userId;
-
-  if (!isOwner) {
-    throw new HttpsError(
-      "permission-denied",
-      "Only the league owner can send invitations."
-    );
-  }
-
-  if (
-    normalizedEmails.length > 0 &&
-    !inviteAccess.canSendEmailInvites
-  ) {
-    throw new HttpsError(
-      "permission-denied",
-      "Email invitations require a Pro owner plan or higher."
-    );
-  }
+  assertInvitePermission({
+    userData,
+    league,
+    userId,
+    userEmail,
+    channel: "email",
+  });
 
   const memberCount = Array.isArray(
     league.members
@@ -325,9 +251,7 @@ async function sendLeagueInvitesCore(
     "League Owner";
   const resolvedJoinLink =
     joinLink ||
-    `https://saturday-dynasty.web.app/join-league?code=${encodeURIComponent(
-      leagueCode
-    )}`;
+    buildJoinLeagueUrl(leagueCode);
 
   let emailsSent = 0;
   const failures = [];

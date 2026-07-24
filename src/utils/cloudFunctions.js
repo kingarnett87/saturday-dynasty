@@ -1,4 +1,8 @@
 import { auth } from "../firebase";
+import {
+  logSmsInviteStep,
+  maskPhoneNumber,
+} from "./smsInviteLogging";
 
 const PROJECT_ID = "saturday-dynasty";
 const REGION = "us-central1";
@@ -31,13 +35,36 @@ export async function callCloudFunction(
     );
   }
 
+  const functionUrl =
+    getFunctionUrl(functionName);
+  const isSmsInvite =
+    functionName ===
+    "sendLeagueInviteSMS";
+
+  if (isSmsInvite) {
+    logSmsInviteStep(
+      "client_http_request_start",
+      {
+        functionName,
+        functionUrl,
+        leagueId: data?.leagueId || null,
+        phoneMasked: maskPhoneNumber(
+          data?.phoneNumber
+        ),
+        customMessageLength: String(
+          data?.customMessage || ""
+        ).trim().length,
+      }
+    );
+  }
+
   const token =
     await auth.currentUser.getIdToken(
       true
     );
 
   const response = await fetch(
-    getFunctionUrl(functionName),
+    functionUrl,
     {
       method: "POST",
       headers: {
@@ -55,13 +82,40 @@ export async function callCloudFunction(
     payload = await response.json();
   } catch (parseError) {
     console.error(parseError);
+
+    if (isSmsInvite) {
+      logSmsInviteStep(
+        "client_http_response_parse_failed",
+        {
+          status: response.status,
+          ok: response.ok,
+        }
+      );
+    }
+  }
+
+  if (isSmsInvite) {
+    logSmsInviteStep(
+      "client_http_response_received",
+      {
+        status: response.status,
+        ok: response.ok,
+        error:
+          payload?.error || null,
+        sid: payload?.sid || null,
+        deliveryStatus:
+          payload?.status || null,
+      }
+    );
   }
 
   if (!response.ok) {
-    throw new Error(
+    const error = new Error(
       payload?.error ||
         `Request failed (${response.status}).`
     );
+    error.status = response.status;
+    throw error;
   }
 
   return payload;

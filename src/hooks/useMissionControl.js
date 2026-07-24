@@ -14,6 +14,9 @@ import { useSystemMode } from "./useSystemMode";
 import {
   isLeagueActive,
 } from "../utils/leagueNameUniqueness";
+import {
+  countNonDemoEmails,
+} from "../utils/demoLeaguePopulation";
 
 export function useMissionControl() {
   const system = useSystemMode();
@@ -100,10 +103,9 @@ export function useMissionControl() {
             leaguesData.reduce(
               (sum, league) =>
                 sum +
-                (league
-                  .members
-                  ?.length ||
-                  0),
+                countNonDemoEmails(
+                  league.members
+                ),
               0
             )
           );

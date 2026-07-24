@@ -1,0 +1,14 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appID": "TEAMID.com.saturdaydynasty.app",
+        "paths": [
+          "/join/*",
+          "/join"
+        ]
+      }
+    ]
+  }
+}

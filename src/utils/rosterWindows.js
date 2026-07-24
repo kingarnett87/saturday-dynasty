@@ -1,15 +1,28 @@
 import { isBetaMode } from "./systemMode";
+import {
+  SEASON_KICKOFF_ET,
+  STANDARD_ROSTER_WINDOW_LABEL,
+  WEEKLY_PICK_LOCK_CONFIG,
+  getSeasonKickoffDate,
+  getRosterWindowBounds,
+  isRosterWindowOpen,
+  resolveRosterWindowContext,
+  getWeeklyPickLockStatus,
+} from "./weeklyPickLock";
+
+export {
+  SEASON_KICKOFF_ET,
+  STANDARD_ROSTER_WINDOW_LABEL,
+  WEEKLY_PICK_LOCK_CONFIG,
+  getSeasonKickoffDate,
+  getWeeklyPickLockStatus,
+  getRosterWindowBounds,
+  isRosterWindowOpen,
+  resolveRosterWindowContext,
+};
 
 const ROSTER_TIMEZONE =
   "America/New_York";
-
-export const SEASON_KICKOFF_ET = {
-  year: 2026,
-  month: 8,
-  day: 29,
-  hour: 12,
-  minute: 0,
-};
 
 export const LIVE_WEEK_1_2026_ROSTER_WINDOW =
   {
@@ -25,9 +38,6 @@ export const LIVE_WEEK_1_2026_ROSTER_WINDOW =
     label:
       "Editable Monday, September 7 at 11:59 PM ET through Thursday, September 10 at 5:00 PM ET",
   };
-
-export const STANDARD_ROSTER_WINDOW_LABEL =
-  "Editable Sunday 3:00 AM ET through Tuesday 9:00 PM ET";
 
 export const LIVE_AUTO_SCORE_SCHEDULE = {
   standard: {
@@ -225,17 +235,6 @@ function shiftETDate(
   };
 }
 
-export function getSeasonKickoffDate() {
-  return etToDate(
-    SEASON_KICKOFF_ET.year,
-    SEASON_KICKOFF_ET.month,
-    SEASON_KICKOFF_ET.day,
-    SEASON_KICKOFF_ET.hour,
-    SEASON_KICKOFF_ET.minute,
-    0
-  );
-}
-
 export function isLiveWeek1(
   mode = "live",
   currentWeek = null
@@ -246,113 +245,14 @@ export function isLiveWeek1(
   );
 }
 
-function getLiveWeek1WindowBounds() {
-  const config =
-    LIVE_WEEK_1_2026_ROSTER_WINDOW;
-
-  return {
-    windowStart: etToDate(
-      config.year,
-      config.openMonth,
-      config.openDay,
-      config.openHour,
-      config.openMinute,
-      0
-    ),
-    windowEnd: etToDate(
-      config.year,
-      config.closeMonth,
-      config.closeDay,
-      config.closeHour,
-      config.closeMinute,
-      0
-    ),
-    windowText: config.label,
-  };
-}
-
 function getStandardRosterWindowBounds(
   now = new Date()
 ) {
-  const weekday =
-    getETWeekday(now);
-  const parts =
-    toETDateParts(now);
-
-  const sunday = shiftETDate(
-    parts.year,
-    parts.month,
-    parts.day,
-    -weekday
-  );
-
-  const tuesday = shiftETDate(
-    sunday.year,
-    sunday.month,
-    sunday.day,
-    2
-  );
-
-  return {
-    windowStart: etToDate(
-      sunday.year,
-      sunday.month,
-      sunday.day,
-      3,
-      0,
-      0
-    ),
-    windowEnd: etToDate(
-      tuesday.year,
-      tuesday.month,
-      tuesday.day,
-      21,
-      0,
-      0
-    ),
-    windowText:
-      STANDARD_ROSTER_WINDOW_LABEL,
-  };
-}
-
-function resolveRosterWindowContext(
-  options = {}
-) {
-  const {
-    mode = "live",
-    currentWeek = null,
-    now = new Date(),
-  } = options;
-
-  if (
-    isLiveWeek1(
-      mode,
-      currentWeek
-    )
-  ) {
-    return getLiveWeek1WindowBounds();
-  }
-
-  return getStandardRosterWindowBounds(
-    now
-  );
-}
-
-export function getRosterWindowBounds(
-  now = new Date(),
-  options = {}
-) {
-  const context =
-    resolveRosterWindowContext({
-      ...options,
-      now,
-    });
-
-  return {
-    windowStart:
-      context.windowStart,
-    windowEnd: context.windowEnd,
-  };
+  return resolveRosterWindowContext({
+    mode: "live",
+    currentWeek: 2,
+    now,
+  });
 }
 
 export function getRosterWindowLabel(
@@ -373,24 +273,6 @@ export function getRosterWindowLabel(
   return resolveRosterWindowContext(
     options
   ).windowText;
-}
-
-export function isRosterWindowOpen(
-  now = new Date(),
-  options = {}
-) {
-  const {
-    windowStart,
-    windowEnd,
-  } = getRosterWindowBounds(
-    now,
-    options
-  );
-
-  return (
-    now >= windowStart &&
-    now <= windowEnd
-  );
 }
 
 export function getNextRosterUnlock(

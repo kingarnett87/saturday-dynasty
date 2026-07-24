@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "generate:well-known": "node scripts/generate-well-known.mjs",
+    "prebuild": "node scripts/generate-well-known.mjs",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",

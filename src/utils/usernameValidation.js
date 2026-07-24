@@ -10,7 +10,7 @@ export const USERNAME_REGEX =
   /^[A-Za-z0-9_]{4,20}$/;
 
 export const USERNAME_HELPER_TEXT =
-  "Usernames must be 4-20 characters and may only use letters, numbers, and underscores.";
+  "Usernames must be 4-20 characters, contain at least 1 number, and may only use letters, numbers, and underscores.";
 
 const RESERVED_USERNAME_PREFIXES = [
   "admin",
@@ -63,6 +63,15 @@ export function validateUsername(
       valid: false,
       error:
         "Username may only contain letters, numbers, and underscores.",
+      trimmed,
+    };
+  }
+
+  if (!/\d/.test(trimmed)) {
+    return {
+      valid: false,
+      error:
+        "Username must contain at least 1 number.",
       trimmed,
     };
   }

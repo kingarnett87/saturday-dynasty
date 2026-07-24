@@ -180,7 +180,16 @@ export default function LeagueRecords({
     );
 
   if (!hasRecords) {
-    return null;
+    return (
+      <div className="sd-stadium-panel">
+        <h2 className="sd-heading sd-heading--md">
+          📊 League Records
+        </h2>
+        <p className="sd-text sd-text--muted">
+          Records will appear here once the season gets underway.
+        </p>
+      </div>
+    );
   }
 
   return (

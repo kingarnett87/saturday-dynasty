@@ -19,6 +19,9 @@ import {
 import {
   getUsernameForUser,
 } from "../utils/leagueActivity";
+import {
+  getUserFacingError,
+} from "../utils/userFacingError";
 
 export default function SubmitFeedback() {
   const navigate = useNavigate();
@@ -101,8 +104,10 @@ export default function SubmitFeedback() {
       } catch (error) {
         console.error(error);
         setResult(
-          error.message ||
+          getUserFacingError(
+            error,
             "Failed to submit feedback."
+          )
         );
       }
 

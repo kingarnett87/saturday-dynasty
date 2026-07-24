@@ -8,6 +8,8 @@ import { auth, db } from "../firebase";
 
 import {
   collection,
+  doc,
+  getDoc,
   getDocs,
   query,
   where
@@ -25,6 +27,15 @@ import {
 import {
   normalizeWeeklyMvpRecord,
 } from "../utils/weeklyMvp";
+import {
+  countScoredEligibleWeeks,
+  filterEligibleScores,
+  formatWeekScoreDisplay,
+  isWeeklyPickLeague,
+  sumEligibleScorePoints,
+} from "../utils/memberJoinScoring";
+import { getMaxWeek } from "../utils/seasonConfig";
+import { useSystemMode } from "../hooks/useSystemMode";
 
 export default function MyHistory({
   leagueId = null,
@@ -37,6 +48,14 @@ export default function MyHistory({
     setMvpWeeks] =
     useState(new Set());
 
+  const [memberData, setMemberData] =
+    useState(null);
+
+  const [leagueData, setLeagueData] =
+    useState(null);
+
+  const { mode } = useSystemMode();
+
   const [loading, setLoading] =
     useState(true);
 
@@ -46,6 +65,45 @@ export default function MyHistory({
 
   const loadHistory = async () => {
     try {
+      if (leagueId) {
+        const [memberSnapshot, leagueSnapshot] =
+          await Promise.all([
+            getDoc(
+              doc(
+                db,
+                "leagues",
+                leagueId,
+                "members",
+                auth.currentUser.uid
+              )
+            ),
+            getDoc(
+              doc(
+                db,
+                "leagues",
+                leagueId
+              )
+            ),
+          ]);
+
+        setMemberData(
+          memberSnapshot.exists()
+            ? memberSnapshot.data()
+            : null
+        );
+        setLeagueData(
+          leagueSnapshot.exists()
+            ? {
+                id: leagueSnapshot.id,
+                ...leagueSnapshot.data(),
+              }
+            : null
+        );
+      } else {
+        setMemberData(null);
+        setLeagueData(null);
+      }
+
       const q = query(
         collection(
           db,
@@ -185,15 +243,89 @@ export default function MyHistory({
   }, [history]);
 
   const seasonTotal =
-    history.reduce(
-      (sum, item) =>
-        sum +
-        Number(item.points || 0),
-      0
-    );
+    leagueData &&
+    isWeeklyPickLeague(leagueData) &&
+    memberData
+      ? sumEligibleScorePoints(
+          history,
+          memberData
+        )
+      : history.reduce(
+          (sum, item) =>
+            sum +
+            Number(item.points || 0),
+          0
+        );
 
   const uniqueWeeks =
-    weekGroups.length;
+    leagueData &&
+    isWeeklyPickLeague(leagueData) &&
+    memberData
+      ? countScoredEligibleWeeks(
+          history,
+          memberData,
+          leagueData
+        )
+      : weekGroups.length;
+
+  const weeklyPickTimeline =
+    useMemo(() => {
+      if (
+        !leagueData ||
+        !isWeeklyPickLeague(leagueData) ||
+        !memberData
+      ) {
+        return null;
+      }
+
+      const maxWeek = getMaxWeek(mode);
+      const rows = [];
+
+      for (
+        let week = 1;
+        week <= maxWeek;
+        week += 1
+      ) {
+        const entries =
+          weekGroups.find(
+            ([weekKey]) =>
+              Number(weekKey) === week
+          )?.[1] || [];
+        const weekTotal =
+          entries.reduce(
+            (sum, item) =>
+              sum +
+              Number(item.points || 0),
+            0
+          );
+        const display =
+          formatWeekScoreDisplay(
+            weekTotal,
+            week,
+            memberData,
+            leagueData,
+            "not-eligible"
+          );
+
+        if (
+          display === "Not Eligible" ||
+          entries.length > 0
+        ) {
+          rows.push({
+            week,
+            display,
+            entries,
+          });
+        }
+      }
+
+      return rows;
+    }, [
+      leagueData,
+      memberData,
+      weekGroups,
+      mode,
+    ]);
 
   const averageScore =
     uniqueWeeks > 0
@@ -205,10 +337,27 @@ export default function MyHistory({
   const bestWeek = useMemo(() => {
     let best = null;
 
+    const sourceGroups =
+      leagueData &&
+      isWeeklyPickLeague(leagueData) &&
+      memberData
+        ? Array.from(
+            new Map(
+              filterEligibleScores(
+                history,
+                memberData
+              ).map((item) => [
+                String(item.week),
+                [item],
+              ])
+            ).entries()
+          )
+        : weekGroups;
+
     for (const [
       week,
       entries,
-    ] of weekGroups) {
+    ] of sourceGroups) {
       const weekTotal =
         entries.reduce(
           (sum, item) =>
@@ -231,7 +380,12 @@ export default function MyHistory({
     }
 
     return best;
-  }, [weekGroups]);
+  }, [
+    weekGroups,
+    history,
+    leagueData,
+    memberData,
+  ]);
 
   if (loading) {
     if (embedded) {
@@ -297,6 +451,12 @@ export default function MyHistory({
             Weeks Scored:
           </strong>{" "}
           {uniqueWeeks}
+          {weeklyPickTimeline && (
+            <>
+              {" "}
+              (eligible weeks only)
+            </>
+          )}
         </p>
 
         <p>
@@ -316,6 +476,49 @@ export default function MyHistory({
           </p>
         )}
       </div>
+
+      {weeklyPickTimeline &&
+        weeklyPickTimeline.length >
+          0 && (
+          <div
+            style={{
+              border:
+                "1px solid #ccc",
+              borderRadius:
+                "12px",
+              padding:
+                "20px",
+              marginBottom:
+                "25px",
+              textAlign: "left",
+            }}
+          >
+            <h2>
+              Weekly Pick Timeline
+            </h2>
+
+            {weeklyPickTimeline.map(
+              (row) => (
+                <p
+                  key={row.week}
+                  style={{
+                    margin:
+                      "6px 0",
+                  }}
+                >
+                  <strong>
+                    Week {row.week}
+                  </strong>
+                  {": "}
+                  {typeof row.display ===
+                  "number"
+                    ? `${row.display} pts`
+                    : row.display}
+                </p>
+              )
+            )}
+          </div>
+        )}
 
       {history.length === 0 && (
         <div>

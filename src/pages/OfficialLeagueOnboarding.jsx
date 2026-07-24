@@ -213,18 +213,42 @@ export default function OfficialLeagueOnboarding() {
               <p className="sd-text">
                 Before accessing the
                 platform, you must complete
-                your{" "}
-                <strong>
-                  {FLAGSHIP_LEAGUE_NAME}
-                </strong>{" "}
-                selections.
+                your Official Full Season
+                Picks for the 2026 college
+                football season.
               </p>
 
               <p className="sd-text">
                 Choose one team from each
                 conference and lock in your
-                season-long picks.
+                season-long selections.
               </p>
+
+              <div className="sd-alert sd-alert--warning sd-official-onboarding-notice">
+                <p className="sd-official-onboarding-notice__title">
+                  🔒 Full Season Commitment
+                </p>
+                <p className="sd-text">
+                  This is an Official Full
+                  Season League. Once you
+                  submit your official picks
+                  for this public league,
+                  they cannot be changed for
+                  the remainder of the
+                  season.
+                </p>
+                <p className="sd-text">
+                  The only exception is your
+                  Army vs. Navy Game
+                  Prediction, which may be
+                  updated until the official
+                  kickoff of the college
+                  football season. After
+                  kickoff, all picks are
+                  permanently locked for the
+                  remainder of the season.
+                </p>
+              </div>
             </>
           )}
 

@@ -24,22 +24,25 @@ export default function Home() {
         </p>
 
         <div className="sd-stack" style={{ marginTop: "var(--sd-space-md)" }}>
-          <Link to="/login">
-            <button type="button" className="sd-auth-btn">
-              Login
-            </button>
+          <Link
+            to="/login"
+            className="sd-auth-btn"
+          >
+            Login
           </Link>
 
-          <Link to="/register">
-            <button type="button" className="sd-auth-btn">
-              Sign Up
-            </button>
+          <Link
+            to="/register"
+            className="sd-auth-btn"
+          >
+            Create Account
           </Link>
 
-          <Link to="/create-league">
-            <button type="button" className="sd-auth-btn">
-              Create League
-            </button>
+          <Link
+            to="/join"
+            className="sd-auth-btn"
+          >
+            Join a League
           </Link>
         </div>
       </div>

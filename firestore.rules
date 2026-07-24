@@ -62,6 +62,22 @@ service cloud.firestore {
       return get(flagshipSettingsPath()).data.leagueId;
     }
 
+    function isCompletingFlagshipOnboarding() {
+      return isSignedIn()
+        && userExists()
+        && userData().get('hasCompletedOfficialPicks', false) != true
+        && userData().get('officialLeagueCompleted', false) != true
+        && userData().get('officialLeaguePicksConfirmed', false) != true;
+    }
+
+    function matchesFlagshipLeagueName(leagueId) {
+      return leagueExists(leagueId)
+        && (
+          leagueData(leagueId).get('leagueName', '').lower().matches('.*official full season pick.*2026.*')
+          || leagueData(leagueId).get('name', '').lower().matches('.*official full season pick.*2026.*')
+        );
+    }
+
     function isFlagshipLeague(leagueId) {
       return (
         flagshipLeagueConfigured()
@@ -73,15 +89,20 @@ service cloud.firestore {
           || leagueData(leagueId).get('requiredLeague', false) == true
           || leagueData(leagueId).get('isFlagshipLeague', false) == true
           || leagueData(leagueId).get('autoJoin', false) == true
+          || matchesFlagshipLeagueName(leagueId)
         )
       );
     }
 
     function canOnboardFlagshipMember(leagueId, memberId) {
       return isSignedIn()
-        && !hasOfficialLeagueAccess()
+        && isCompletingFlagshipOnboarding()
         && isFlagshipLeague(leagueId)
         && request.auth.uid == memberId;
+    }
+
+    function onboardingMemberEmailMatches() {
+      return request.resource.data.get('email', '').lower() == authEmail().lower();
     }
 
     function rosterPickOverrideLocked() {
@@ -126,9 +147,46 @@ service cloud.firestore {
         && request.resource.data.get('navyScore', null) == resource.data.get('navyScore', null);
     }
 
-    function memberPickUpdateAllowed() {
-      return (!conferencePicksAreLocked() || conferencePickFieldsUnchanged())
-        && (!armyNavyPicksAreLocked() || armyNavyFieldsUnchanged());
+    function memberPath(leagueId, memberId) {
+      return /databases/$(database)/documents/leagues/$(leagueId)/members/$(memberId);
+    }
+
+    function memberRecordData(leagueId, memberId) {
+      return get(memberPath(leagueId, memberId)).data;
+    }
+
+    function systemCurrentWeek() {
+      return exists(systemSettingsPath())
+        ? int(get(systemSettingsPath()).data.get('currentWeek', 1))
+        : 1;
+    }
+
+    function isWeeklyPickLeagueType(leagueId) {
+      return leagueData(leagueId).get('leagueType', 'standard') != 'season-long';
+    }
+
+    function memberJoinedWeekValue(leagueId, memberId) {
+      let joinedWeek = memberRecordData(leagueId, memberId).get('joinedWeek', 1);
+      return joinedWeek is int && joinedWeek >= 1 ? joinedWeek : 1;
+    }
+
+    function pickFieldsAreChanging() {
+      return !conferencePickFieldsUnchanged() || !armyNavyFieldsUnchanged();
+    }
+
+    function memberEligibleForPickSubmission(leagueId, memberId) {
+      return !isWeeklyPickLeagueType(leagueId)
+        || !pickFieldsAreChanging()
+        || systemCurrentWeek() >= memberJoinedWeekValue(leagueId, memberId);
+    }
+
+    function memberPickUpdateAllowed(leagueId, memberId) {
+      return canOnboardFlagshipMember(leagueId, memberId)
+        || (
+          memberEligibleForPickSubmission(leagueId, memberId)
+          && (!conferencePicksAreLocked() || conferencePickFieldsUnchanged())
+          && (!armyNavyPicksAreLocked() || armyNavyFieldsUnchanged())
+        );
     }
 
     function canWriteOwnFlagshipMember(
@@ -138,7 +196,7 @@ service cloud.firestore {
       return isSignedIn()
         && request.auth.uid == memberId
         && isFlagshipLeague(leagueId)
-        && request.resource.data.email == authEmail();
+        && onboardingMemberEmailMatches();
     }
 
     function userPath() {
@@ -253,7 +311,10 @@ service cloud.firestore {
         && request.resource.data.subscriptionStatus in ['beta', 'free']
         && request.resource.data.leagueLimit is number
         && request.resource.data.memberLimit is number
-        && request.resource.data.foundingOwner == false;
+        && request.resource.data.foundingOwner == false
+        && request.resource.data.ageVerified == true
+        && request.resource.data.dateOfBirth is string
+        && request.resource.data.dateOfBirth.matches('^\\d{4}-\\d{2}-\\d{2}$');
 
       allow update: if isSignedIn() && (
         isAdmin()
@@ -277,6 +338,30 @@ service cloud.firestore {
               .hasOnly([
                 'publicLaunchBannerDismissed',
                 'publicLaunchBannerDismissedAt',
+              ])
+        )
+        || (
+          request.auth.uid == userId
+          && isCompletingFlagshipOnboarding()
+          && subscriptionFieldsUnchanged()
+          && request.resource.data.hasCompletedOfficialPicks == true
+          && request.resource.data.officialLeagueCompleted == true
+          && request.resource.data.officialLeaguePicksConfirmed == true
+          && request.resource.data.officialLeagueJoined == true
+          && request.resource.data.championshipPrizesAcknowledged == true
+          && request.resource.data.diff(resource.data)
+              .affectedKeys()
+              .hasOnly([
+                'hasCompletedOfficialPicks',
+                'officialLeagueCompleted',
+                'officialPicksCompletedAt',
+                'officialLeaguePicksConfirmed',
+                'officialLeagueJoined',
+                'officialLeaguePickDate',
+                'officialLeagueCompletedAt',
+                'officialLeagueId',
+                'championshipPrizesAcknowledged',
+                'championshipPrizesAcknowledgedAt',
               ])
         )
         || (
@@ -352,6 +437,7 @@ service cloud.firestore {
           && (
             hasOfficialLeagueAccess()
             || isFlagshipLeague(leagueId)
+            || canOnboardFlagshipMember(leagueId, request.auth.uid)
           );
       }
 
@@ -362,22 +448,33 @@ service cloud.firestore {
       match /members/{memberId} {
         allow read, delete: if isAdmin();
 
-        allow read: if isSignedIn()
-          && isLeagueMember(leagueId);
+        allow read: if isSignedIn() && (
+          isLeagueMember(leagueId)
+          || (
+            request.auth.uid == memberId
+            && isFlagshipLeague(leagueId)
+            && isCompletingFlagshipOnboarding()
+          )
+        );
 
         allow create: if isSignedIn() && (
           isAdmin()
           || (
+            canOnboardFlagshipMember(leagueId, memberId)
+            && onboardingMemberEmailMatches()
+            && request.resource.data.get('totalPoints', 0) == 0
+          )
+          || (
             hasOfficialLeagueAccess()
             && request.auth.uid == memberId
             && isLeagueMember(leagueId)
-            && request.resource.data.email == authEmail()
+            && onboardingMemberEmailMatches()
             && request.resource.data.get('totalPoints', 0) == 0
           )
           || (
             canOnboardFlagshipMember(leagueId, memberId)
             && isLeagueMember(leagueId)
-            && request.resource.data.email == authEmail()
+            && onboardingMemberEmailMatches()
             && request.resource.data.get('totalPoints', 0) == 0
           )
           || (
@@ -392,19 +489,26 @@ service cloud.firestore {
         allow update: if isSignedIn() && (
           isAdmin()
           || (
+            canOnboardFlagshipMember(leagueId, memberId)
+            && onboardingMemberEmailMatches()
+            && request.resource.data.get('totalPoints', 0)
+               == resource.data.get('totalPoints', 0)
+          )
+          || (
             hasOfficialLeagueAccess()
             && request.auth.uid == memberId
             && isLeagueMember(leagueId)
             && request.resource.data.get('totalPoints', 0)
                == resource.data.get('totalPoints', 0)
-            && memberPickUpdateAllowed()
+            && memberPickUpdateAllowed(leagueId, memberId)
           )
           || (
             canOnboardFlagshipMember(leagueId, memberId)
             && isLeagueMember(leagueId)
+            && onboardingMemberEmailMatches()
             && request.resource.data.get('totalPoints', 0)
                == resource.data.get('totalPoints', 0)
-            && memberPickUpdateAllowed()
+            && memberPickUpdateAllowed(leagueId, memberId)
           )
           || (
             canWriteOwnFlagshipMember(
@@ -413,7 +517,7 @@ service cloud.firestore {
             )
             && request.resource.data.get('totalPoints', 0)
                == resource.data.get('totalPoints', 0)
-            && memberPickUpdateAllowed()
+            && memberPickUpdateAllowed(leagueId, memberId)
           )
         );
       }

@@ -227,15 +227,13 @@ export function buildGameSections(
   );
 
   const top25 = sortByImportance(
-    eligible
-      .filter(
-        (game) =>
-          gameHasRankedTeam(game) &&
-          !yourTeamIds.has(game.id)
-      )
-      .slice(0, MAX_TOP25_GAMES),
+    eligible.filter(
+      (game) =>
+        gameHasRankedTeam(game) &&
+        !yourTeamIds.has(game.id)
+    ),
     userPicks
-  );
+  ).slice(0, MAX_TOP25_GAMES);
 
   return {
     yourTeams,

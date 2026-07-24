@@ -28,6 +28,13 @@ import {
   sendLeagueInvites,
   shareInvitation,
 } from "../../utils/inviteMembers";
+import {
+  getUserFacingError,
+} from "../../utils/userFacingError";
+import {
+  logSmsInviteStep,
+  maskPhoneNumber,
+} from "../../utils/smsInviteLogging";
 
 function InviteFeatureSection({
   title,
@@ -243,8 +250,10 @@ export default function InviteMembersModal({
         error?.name !== "AbortError"
       ) {
         setErrorMessage(
-          error.message ||
+          getUserFacingError(
+            error,
             "Unable to share invitation."
+          )
         );
       }
     } finally {
@@ -322,6 +331,22 @@ export default function InviteMembersModal({
   };
 
   const handleSendSmsInvite = async () => {
+    logSmsInviteStep(
+      "button_clicked",
+      {
+        leagueId: league?.id || null,
+        leagueCode:
+          league?.leagueCode || null,
+        phoneMasked: maskPhoneNumber(
+          smsPhoneInput
+        ),
+        canSendTextInvites:
+          inviteAccess.canSendTextInvites,
+        atCapacity,
+        showPaywalls,
+      }
+    );
+
     if (!user) {
       showToast(
         "Please sign in to send SMS invitations.",
@@ -351,6 +376,17 @@ export default function InviteMembersModal({
         smsPhoneInput
       )
     ) {
+      logSmsInviteStep(
+        "client_validation_failed",
+        {
+          reason:
+            "invalid_phone_number",
+          phoneMasked: maskPhoneNumber(
+            smsPhoneInput
+          ),
+        }
+      );
+
       showToast(
         "Please enter a valid US phone number.",
         "error"
@@ -361,6 +397,16 @@ export default function InviteMembersModal({
     setSmsBusy(true);
     setErrorMessage("");
     setStatusMessage("");
+
+    logSmsInviteStep(
+      "client_validation_passed",
+      {
+        leagueId: league.id,
+        phoneMasked: maskPhoneNumber(
+          smsPhoneInput
+        ),
+      }
+    );
 
     try {
       await sendLeagueInviteSMS({
@@ -379,6 +425,15 @@ export default function InviteMembersModal({
       setSmsCustomMessage("");
     } catch (error) {
       console.error(error);
+      logSmsInviteStep(
+        "client_send_failed",
+        {
+          leagueId: league?.id || null,
+          message:
+            error?.message || null,
+          status: error?.status || null,
+        }
+      );
       const friendlyMessage =
         mapSmsInviteError(error);
       const displayMessage =

@@ -27,8 +27,13 @@ import {
   teamNamesMatch,
 } from "./teamNameMatching";
 import {
-  isLeagueActive,
-} from "./leagueNameUniqueness";
+  isSeasonLongLeague,
+} from "./leagueTypes";
+import {
+  filterEligibleScores,
+  isWeekEligibleForMember,
+  isWeeklyPickLeague,
+} from "./memberJoinScoring";
 import {
   selectWeeklyMVPs,
   formatWeeklyMvpActivityMessage,
@@ -1054,9 +1059,12 @@ export async function processLeagueScores({
     }
 
     const leagueId = league.id;
+    const leagueData = league.data();
     const leagueName =
-      league.data().leagueName ||
+      leagueData.leagueName ||
       "Unknown League";
+    const applyJoinEligibility =
+      isWeeklyPickLeague(leagueData);
 
     console.log(
       "[processLeagueScores] processing league",
@@ -1156,7 +1164,7 @@ export async function processLeagueScores({
         );
       }
 
-      const matchingScores =
+      const matchingScoresRaw =
         findMatchingScores(
           memberTeams,
           filterScoresThroughWeek(
@@ -1165,11 +1173,28 @@ export async function processLeagueScores({
           )
         );
 
-      const matchingWeekScores =
+      const matchingScores =
+        applyJoinEligibility
+          ? filterEligibleScores(
+              matchingScoresRaw,
+              memberData
+            )
+          : matchingScoresRaw;
+
+      const matchingWeekScoresRaw =
         findMatchingScores(
           memberTeams,
           processedWeekScores
         );
+
+      const matchingWeekScores =
+        applyJoinEligibility &&
+        !isWeekEligibleForMember(
+          processedWeek,
+          memberData
+        )
+          ? []
+          : matchingWeekScoresRaw;
 
       weekPoints =
         matchingWeekScores.reduce(

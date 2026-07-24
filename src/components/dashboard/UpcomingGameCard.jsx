@@ -1,4 +1,3 @@
-import TeamLogo from "./TeamLogo";
 import {
   formatKickoffTime,
   formatSpread,
@@ -8,9 +7,7 @@ import {
 function TeamLine({
   team,
   rank,
-  logoUrl,
   isUserPick,
-  compact = false,
 }) {
   return (
     <div
@@ -20,11 +17,6 @@ function TeamLine({
           : ""
       }`}
     >
-      <TeamLogo
-        team={team}
-        logoUrl={logoUrl}
-        size={compact ? 22 : 36}
-      />
       <div className="sd-upcoming-game__team-meta">
         {rank != null && (
           <span className="sd-upcoming-game__rank">
@@ -68,11 +60,9 @@ export default function UpcomingGameCard({
         <TeamLine
           team={game.awayTeam}
           rank={game.awayRank}
-          logoUrl={game.awayLogo}
           isUserPick={userPickTeams.includes(
             game.awayTeam
           )}
-          compact={compact}
         />
         <span
           className="sd-upcoming-game__at"
@@ -83,11 +73,9 @@ export default function UpcomingGameCard({
         <TeamLine
           team={game.homeTeam}
           rank={game.homeRank}
-          logoUrl={game.homeLogo}
           isUserPick={userPickTeams.includes(
             game.homeTeam
           )}
-          compact={compact}
         />
       </div>
 
