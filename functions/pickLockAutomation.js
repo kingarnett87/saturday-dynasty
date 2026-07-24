@@ -5,7 +5,7 @@ const {
 const {
   getSeasonKickoffDate,
   isRosterWindowOpen,
-} = require("../shared/weeklyPickLock.cjs");
+} = require("./shared/weeklyPickLock.cjs");
 
 const CONFERENCE_PICK_FIELDS = [
   "secTeam",

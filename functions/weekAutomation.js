@@ -22,7 +22,7 @@ const LIVE_WEEK_1_POLLING = {
 const {
   filterEligibleScores,
   isWeeklyPickLeague,
-} = require("../shared/memberJoinScoring.cjs");
+} = require("./shared/memberJoinScoring.cjs");
 
 const MEMBER_PICK_FIELDS = [
   "secTeam",

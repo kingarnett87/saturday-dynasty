@@ -12,7 +12,9 @@
     "shell": "firebase functions:shell",
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
-    "test": "node --test inviteAuthorization.test.js weeklyPickLock.test.js memberJoinScoring.test.js pickSubmissionValidation.test.js demoUserGenerator.test.js"
+    "test": "node --test inviteAuthorization.test.js weeklyPickLock.test.js memberJoinScoring.test.js pickSubmissionValidation.test.js demoUserGenerator.test.js",
+    "sync-shared": "node sync-shared.cjs",
+    "predeploy": "npm run sync-shared"
   },
   "dependencies": {
     "cors": "^2.8.5",
