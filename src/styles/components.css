@@ -5649,6 +5649,141 @@
   }
 }
 
+.sd-standings-your-rank {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 197, 66, 0.28);
+  background: linear-gradient(
+    180deg,
+    rgba(245, 197, 66, 0.12) 0%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+}
+
+.sd-standings-your-rank__label {
+  margin: 0 0 6px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sd-gold-bright);
+}
+
+.sd-standings-your-rank__body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.sd-standings-your-rank__rank {
+  margin: 0;
+  min-width: 56px;
+  font-size: 1.35rem;
+  font-weight: 900;
+  color: var(--sd-gold-bright);
+}
+
+.sd-standings-your-rank__details {
+  min-width: 0;
+}
+
+.sd-standings-your-rank__name {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #fff;
+}
+
+.sd-standings-your-rank__points {
+  margin: 2px 0 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.sd-standings-your-rank__location {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.sd-lb-row--skeleton {
+  pointer-events: none;
+}
+
+.sd-lb-skeleton {
+  display: block;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.06) 0%,
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0.06) 100%
+  );
+  background-size: 200% 100%;
+  animation: sd-lb-skeleton-shimmer 1.2s ease-in-out infinite;
+}
+
+.sd-lb-skeleton--rank {
+  width: 28px;
+  height: 28px;
+}
+
+.sd-lb-skeleton--name {
+  width: min(160px, 55%);
+  height: 14px;
+}
+
+.sd-lb-skeleton--points {
+  width: 42px;
+  height: 14px;
+  margin-left: auto;
+}
+
+.sd-lb-skeleton--location {
+  width: min(120px, 40%);
+  height: 10px;
+  margin-top: 6px;
+}
+
+.sd-lb-skeleton--picks {
+  width: 100%;
+  height: 10px;
+  margin-top: 6px;
+}
+
+@keyframes sd-lb-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.sd-standings-board__loading-more,
+.sd-standings-board__end {
+  margin: 10px 0 0;
+  text-align: center;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.sd-standings-board__load-more-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.sd-standings-board__sentinel {
+  width: 100%;
+  height: 1px;
+}
+
 /* Mobile My Leagues page */
 .sd-m-leagues {
   width: 100%;
