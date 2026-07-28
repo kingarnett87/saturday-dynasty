@@ -3,6 +3,10 @@ const {
 } = require("./demoUserGenerator.cjs");
 
 const LEADERBOARD_PAGE_SIZE = 25;
+const LEADERBOARD_ORDER_FIELD =
+  "currentRank";
+const LEADERBOARD_ORDER_DIRECTION =
+  "asc";
 
 function mapMemberDocToLeaderboardPlayer({
   memberUid,
@@ -63,5 +67,7 @@ function mapMemberDocToLeaderboardPlayer({
 
 module.exports = {
   LEADERBOARD_PAGE_SIZE,
+  LEADERBOARD_ORDER_FIELD,
+  LEADERBOARD_ORDER_DIRECTION,
   mapMemberDocToLeaderboardPlayer,
 };

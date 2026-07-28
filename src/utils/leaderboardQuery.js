@@ -19,6 +19,10 @@ import {
 } from "./memberDisplay";
 
 export const LEADERBOARD_PAGE_SIZE = 25;
+export const LEADERBOARD_ORDER_FIELD =
+  "currentRank";
+export const LEADERBOARD_ORDER_DIRECTION =
+  "asc";
 
 export function mapMemberDocToLeaderboardPlayer({
   memberUid,
@@ -90,6 +94,8 @@ export function mapMemberDocToYourRankCard({
       hideOwner: false,
     });
 
+  player.id = memberUid;
+
   if (userData) {
     player.username =
       resolveMemberDisplayName({
@@ -108,6 +114,55 @@ export function mapMemberDocToYourRankCard({
   return player;
 }
 
+export async function fetchAuthenticatedMemberRank({
+  leagueId,
+  authUid,
+}) {
+  if (!leagueId || !authUid) {
+    return null;
+  }
+
+  const memberDoc = await getDoc(
+    doc(
+      db,
+      "leagues",
+      leagueId,
+      "members",
+      authUid
+    )
+  );
+
+  if (!memberDoc.exists()) {
+    return null;
+  }
+
+  const memberData =
+    memberDoc.data();
+
+  if (
+    memberData?.uid &&
+    memberData.uid !== authUid
+  ) {
+    console.warn(
+      "[Leaderboard] member uid mismatch",
+      {
+        authUid,
+        memberUid:
+          memberData.uid,
+      }
+    );
+  }
+
+  const userData =
+    await fetchUserProfile(authUid);
+
+  return mapMemberDocToYourRankCard({
+    memberUid: authUid,
+    memberData,
+    userData,
+  });
+}
+
 export async function fetchLeaderboardPage({
   leagueId,
   pageSize = LEADERBOARD_PAGE_SIZE,
@@ -121,7 +176,10 @@ export async function fetchLeaderboardPage({
   );
 
   const constraints = [
-    orderBy("totalPoints", "desc"),
+    orderBy(
+      LEADERBOARD_ORDER_FIELD,
+      LEADERBOARD_ORDER_DIRECTION
+    ),
     limit(pageSize),
   ];
 
@@ -170,28 +228,12 @@ export async function fetchCurrentMemberRank({
   leagueId,
   memberUid,
 }) {
-  if (!leagueId || !memberUid) {
-    return null;
-  }
-
-  const memberDoc = await getDoc(
-    doc(
-      db,
-      "leagues",
+  return fetchAuthenticatedMemberRank(
+    {
       leagueId,
-      "members",
-      memberUid
-    )
+      authUid: memberUid,
+    }
   );
-
-  if (!memberDoc.exists()) {
-    return null;
-  }
-
-  return {
-    memberUid,
-    memberData: memberDoc.data(),
-  };
 }
 
 export async function enrichLeaderboardPlayersWithProfiles(

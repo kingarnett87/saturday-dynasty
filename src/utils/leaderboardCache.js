@@ -1,12 +1,24 @@
 const CACHE_TTL_MS = 60 * 1000;
 
-const cacheByLeagueId = new Map();
+const cacheByKey = new Map();
+
+function buildCacheKey(
+  leagueId,
+  authUid
+) {
+  return `${leagueId}:${authUid || "anonymous"}`;
+}
 
 export function getLeaderboardCache(
-  leagueId
+  leagueId,
+  authUid = null
 ) {
-  const entry =
-    cacheByLeagueId.get(leagueId);
+  const entry = cacheByKey.get(
+    buildCacheKey(
+      leagueId,
+      authUid
+    )
+  );
 
   if (!entry) {
     return null;
@@ -16,7 +28,20 @@ export function getLeaderboardCache(
     Date.now() - entry.timestamp >
     CACHE_TTL_MS
   ) {
-    cacheByLeagueId.delete(leagueId);
+    cacheByKey.delete(
+      buildCacheKey(
+        leagueId,
+        authUid
+      )
+    );
+    return null;
+  }
+
+  if (
+    authUid &&
+    entry.authUid &&
+    entry.authUid !== authUid
+  ) {
     return null;
   }
 
@@ -25,21 +50,47 @@ export function getLeaderboardCache(
 
 export function setLeaderboardCache(
   leagueId,
+  authUid,
   snapshot
 ) {
-  cacheByLeagueId.set(leagueId, {
-    ...snapshot,
-    timestamp: Date.now(),
-  });
+  cacheByKey.set(
+    buildCacheKey(
+      leagueId,
+      authUid
+    ),
+    {
+      ...snapshot,
+      authUid:
+        authUid || null,
+      timestamp: Date.now(),
+    }
+  );
 }
 
 export function clearLeaderboardCache(
-  leagueId = null
+  leagueId = null,
+  authUid = null
 ) {
-  if (leagueId) {
-    cacheByLeagueId.delete(leagueId);
+  if (!leagueId) {
+    cacheByKey.clear();
     return;
   }
 
-  cacheByLeagueId.clear();
+  if (authUid) {
+    cacheByKey.delete(
+      buildCacheKey(
+        leagueId,
+        authUid
+      )
+    );
+    return;
+  }
+
+  for (const key of cacheByKey.keys()) {
+    if (
+      key.startsWith(`${leagueId}:`)
+    ) {
+      cacheByKey.delete(key);
+    }
+  }
 }

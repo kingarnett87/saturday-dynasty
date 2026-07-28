@@ -4,12 +4,25 @@ const assert = require("node:assert/strict");
 const {
   mapMemberDocToLeaderboardPlayer,
   LEADERBOARD_PAGE_SIZE,
+  LEADERBOARD_ORDER_FIELD,
+  LEADERBOARD_ORDER_DIRECTION,
 } = require("../shared/leaderboardQuery.cjs");
 
 test("leaderboard page size defaults to 25", () => {
   assert.equal(
     LEADERBOARD_PAGE_SIZE,
     25
+  );
+});
+
+test("leaderboard pagination orders by currentRank ascending", () => {
+  assert.equal(
+    LEADERBOARD_ORDER_FIELD,
+    "currentRank"
+  );
+  assert.equal(
+    LEADERBOARD_ORDER_DIRECTION,
+    "asc"
   );
 });
 
@@ -113,5 +126,32 @@ test("demo members skip profile fetch requirement", () => {
   assert.equal(
     player.needsProfile,
     false
+  );
+});
+
+test("your rank card keeps authenticated member id on mapped player", () => {
+  const player =
+    mapMemberDocToLeaderboardPlayer({
+      memberUid: "auth-user-1",
+      memberData: {
+        username: "CoachArnett87",
+        totalPoints: 88,
+        currentRank: 12,
+      },
+      leagueOwnerEmail: null,
+      hideOwner: false,
+    });
+
+  assert.equal(
+    player.id,
+    "auth-user-1"
+  );
+  assert.equal(
+    player.username,
+    "CoachArnett87"
+  );
+  assert.equal(
+    player.currentRank,
+    12
   );
 });

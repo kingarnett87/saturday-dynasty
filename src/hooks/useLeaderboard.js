@@ -12,17 +12,13 @@ import {
 } from "../utils/leaderboardCache";
 import {
   enrichLeaderboardPlayersWithProfiles,
-  fetchCurrentMemberRank,
+  fetchAuthenticatedMemberRank,
   fetchLeaderboardPage,
   fetchLeagueDocument,
   getLeaderboardMemberCount,
   LEADERBOARD_PAGE_SIZE,
   mapMemberDocToLeaderboardPlayer,
-  mapMemberDocToYourRankCard,
 } from "../utils/leaderboardQuery";
-import {
-  fetchUserProfile,
-} from "../utils/memberDisplay";
 import {
   isOfficialLeague,
 } from "../utils/officialLeague";
@@ -137,10 +133,11 @@ export function useLeaderboard(
 
         setLeaderboardCache(
           leagueId,
+          currentUser?.uid ?? null,
           snapshot
         );
       },
-      [leagueId]
+      [currentUser?.uid, leagueId]
     );
 
   const applyProfileEnrichment =
@@ -202,6 +199,9 @@ export function useLeaderboard(
               players: merged,
               yourRank:
                 yourRankRef.current,
+              authUid:
+                currentUser?.uid ??
+                null,
               hasMore:
                 hasMoreRef.current,
               lastVisibleDoc:
@@ -265,6 +265,9 @@ export function useLeaderboard(
               players: merged,
               yourRank:
                 yourRankRef.current,
+              authUid:
+                currentUser?.uid ??
+                null,
               hasMore:
                 hasMoreRef.current,
               lastVisibleDoc:
@@ -277,7 +280,7 @@ export function useLeaderboard(
           });
         }
       },
-      [persistCache]
+      [currentUser?.uid, persistCache]
     );
 
   const loadInitial =
@@ -290,31 +293,54 @@ export function useLeaderboard(
 
       if (forceRefresh) {
         clearLeaderboardCache(
-          leagueId
+          leagueId,
+          currentUser?.uid ?? null
         );
       }
 
       const cached =
         !forceRefresh &&
         getLeaderboardCache(
-          leagueId
+          leagueId,
+          currentUser?.uid ?? null
         );
 
       if (cached) {
-        setLeague(cached.league);
-        setPlayers(cached.players);
-        setYourRank(cached.yourRank);
-        setHasMore(cached.hasMore);
-        hasMoreRef.current =
-          cached.hasMore;
-        lastVisibleDocRef.current =
-          cached.lastVisibleDoc;
-        leagueMetaRef.current =
-          cached.leagueMeta;
-        setInitialLoading(false);
-        setError(null);
-        setLoadMoreError(null);
-        return;
+        const authUid =
+          currentUser?.uid ?? null;
+
+        if (
+          cached.authUid &&
+          authUid &&
+          cached.authUid !== authUid
+        ) {
+          clearLeaderboardCache(
+            leagueId,
+            authUid
+          );
+        } else {
+          setLeague(cached.league);
+          setPlayers(cached.players);
+          setYourRank(
+            cached.yourRank &&
+              authUid &&
+              cached.yourRank.id ===
+                authUid
+              ? cached.yourRank
+              : null
+          );
+          setHasMore(cached.hasMore);
+          hasMoreRef.current =
+            cached.hasMore;
+          lastVisibleDocRef.current =
+            cached.lastVisibleDoc;
+          leagueMetaRef.current =
+            cached.leagueMeta;
+          setInitialLoading(false);
+          setError(null);
+          setLoadMoreError(null);
+          return;
+        }
       }
 
       setInitialLoading(true);
@@ -328,13 +354,13 @@ export function useLeaderboard(
         null;
 
       try {
-        const memberUid =
+        const authUid =
           currentUser?.uid ?? null;
 
         const [
           leagueData,
           pageResult,
-          currentMemberResult,
+          authenticatedRank,
         ] =
           await Promise.all([
             fetchLeagueDocument(
@@ -343,10 +369,10 @@ export function useLeaderboard(
             fetchLeaderboardPage({
               leagueId,
             }),
-            fetchCurrentMemberRank(
+            fetchAuthenticatedMemberRank(
               {
                 leagueId,
-                memberUid,
+                authUid,
               }
             ),
           ]);
@@ -387,25 +413,16 @@ export function useLeaderboard(
 
         let nextYourRank = null;
 
-        if (currentMemberResult) {
-          const userData =
-            memberUid
-              ? await fetchUserProfile(
-                  memberUid
-                )
-              : null;
-
+        if (
+          authenticatedRank &&
+          authenticatedRank.id ===
+            authUid
+        ) {
           nextYourRank =
-            mapMemberDocToYourRankCard(
-              {
-                memberUid:
-                  currentMemberResult.memberUid,
-                memberData:
-                  currentMemberResult.memberData,
-                userData,
-              }
-            );
+            authenticatedRank;
           setYourRank(nextYourRank);
+        } else {
+          setYourRank(null);
         }
 
         setInitialLoading(false);
